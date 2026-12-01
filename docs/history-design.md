@@ -1,4 +1,4 @@
-# Temperature history — approved option 2 · 1.3.0
+# Temperature history — approved option 2 · 1.4.0
 
 **Last updated:** 2026-12-01
 
@@ -35,7 +35,11 @@ errors remain visible without disabling heater controls.
 
 Heater polling and collection start at launch, without opening either window.
 Record fresh snapshots about once a minute, and on changes to power, target,
-mode, reported heating state or sensor availability. Refresh weather every
+mode, reported heating state or sensor availability. Also record the actual
+first near-target crossing of an eligible observed heat-up and first 15-minute
+checkpoint of an observed Auto run, even between minute samples. These are
+measured observations in the same schema, not estimated chart points.
+Refresh weather every
 15 minutes. Store timestamps as UTC seconds and render labels in local time;
 weather timestamps are the provider's observation time, not the fetch time.
 
@@ -75,10 +79,15 @@ synthetic state without contacting a heater.
 
 Physical sensor accuracy, heater writes, live provider/LAN availability and real
 desktop tray placement require separate runtime checks. A running desktop app
-does not provide a 24/7 collector. Schedules, notifications and energy
+does not provide a 24/7 collector. Schedules, OS notifications and energy
 estimates are outside this version.
 
 See the [main guide](../README.md), [Unix guide](../unix/README.md),
 [application design](design.md) and [verification details](verification.md).
 The [timer and insights extension](timer-insights-design.md) specifies hover,
 daily analysis and selected-range CSV export added in 1.3.0.
+The [local prediction extension](prediction-design.md) adds a separate cached
+30-day learning query, time-to-near-target estimates, validation details and
+in-app slow-warming warnings in 1.4.0. These advisory results never become
+measured chart points or CSV rows. Missing evidence is shown as an unavailable
+estimate, and learning continues with the windows closed while Duika runs.

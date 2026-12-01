@@ -5,6 +5,17 @@ import XCTest
 
 @MainActor
 final class HeaterModelTests: XCTestCase {
+    func testConnectionObserverReceivesReadFailureWhileNoWindowIsOpen() async throws {
+        let defaults = preferences()
+        defer { defaults.removePersistentDomain(forName: defaultsSuite(defaults)) }
+        let own = try heater(id: "owned-heater", host: "192.0.2.21"), replies = SearchReplies([[own], []])
+        var connections = [Bool]()
+        let model = HeaterModel(defaults: defaults, finder: { await replies.next() }, reader: { _ in throw HeaterError.timeout },
+                                onConnection: { connections.append($0) })
+        await model.discover()
+        await model.refresh()
+        XCTAssertEqual(connections, [true,false])
+    }
     func testFirstRefreshFindsHeaterWithoutAnAddress() async throws {
         let defaults = preferences()
         defer { defaults.removePersistentDomain(forName: defaultsSuite(defaults)) }

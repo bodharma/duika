@@ -7,6 +7,7 @@ from datetime import datetime
 import gi
 
 gi.require_version("Gtk", "3.0")
+gi.require_version("Gdk", "3.0")
 from gi.repository import Gdk, Gtk  # noqa: E402
 
 from .analysis import csv_data, nearest_observation, summarize, write_csv  # noqa: E402
@@ -36,6 +37,9 @@ class HistoryWindow:
         self.window.set_default_size(900, 820)
         self.window.set_border_width(16)
         self.window.connect("delete-event", lambda *_: self.window.hide() or True)
+        self.window.add_events(Gdk.EventMask.VISIBILITY_NOTIFY_MASK)
+        for event_name in ("focus-in-event", "map-event", "visibility-notify-event"):
+            self.window.connect(event_name, self.app.prediction_event)
         box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
         self.window.add(box)
         top = Gtk.Box(spacing=10)
@@ -53,6 +57,30 @@ class HistoryWindow:
         self.export_button.connect("clicked", self.export_csv)
         top.pack_start(self.export_button, False, False, 0)
         box.pack_start(top, False, False, 0)
+        estimate = Gtk.Frame(label="Heating estimate")
+        estimate_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+        estimate_box.set_border_width(10)
+        estimate.add(estimate_box)
+        self.prediction_status = Gtk.Label()
+        self.prediction_status.set_line_wrap(True)
+        self.prediction_status.set_xalign(0)
+        estimate_box.pack_start(self.prediction_status, False, False, 0)
+        self.prediction_alert = Gtk.Label()
+        self.prediction_alert.set_line_wrap(True)
+        self.prediction_alert.set_xalign(0)
+        self.prediction_alert.set_no_show_all(True)
+        estimate_box.pack_start(self.prediction_alert, False, False, 0)
+        self.prediction_progress = Gtk.Label()
+        self.prediction_progress.set_line_wrap(True)
+        self.prediction_progress.set_xalign(0)
+        estimate_box.pack_start(self.prediction_progress, False, False, 0)
+        self.prediction_details = Gtk.Label()
+        self.prediction_details.set_line_wrap(True)
+        self.prediction_details.set_xalign(0)
+        details = Gtk.Expander(label="Validation and limits")
+        details.add(self.prediction_details)
+        estimate_box.pack_start(details, False, False, 0)
+        box.pack_start(estimate, False, False, 0)
         self.summary = Gtk.Label()
         self.summary.set_line_wrap(True)
         self.summary.set_xalign(0)
@@ -94,7 +122,7 @@ class HistoryWindow:
         daily_scroll.add(self.daily)
         box.pack_start(daily_scroll, False, False, 0)
         note = Gtk.Label(
-            label="Observed intervals only, not a prediction or a full-day energy measurement."
+            label="Charts and summary show observed intervals only, not predicted values or full-day energy use."
         )
         note.set_xalign(0)
         note.set_line_wrap(True)
@@ -182,7 +210,9 @@ class HistoryWindow:
                     )
                     latest = self.history.store.latest_weather(city.id)
         except (OSError, sqlite3.Error, ValueError):
-            self.history.error = "Could not read history. Heater controls still work."
+            self.history.storage_failed(
+                "Could not read history. Heater controls still work."
+            )
         location = city.label if city else "Select a city for weather"
         observed = (
             datetime.fromtimestamp(latest[0]).astimezone().strftime("%d.%m %H:%M %Z")
@@ -223,7 +253,60 @@ class HistoryWindow:
                     self.temperature_text(day.maximum),
                 )
             )
+        self.app.render_prediction()
         self.canvas.queue_draw()
+
+    def render_prediction(self):
+        prediction = self.history.prediction
+        text = self.history.prediction_message
+        if (
+            prediction.lower_minutes is not None
+            and prediction.upper_minutes is not None
+        ):
+            text = (
+                f"{prediction.lower_minutes}–{prediction.upper_minutes} min to near target. "
+                + text
+            )
+        self.prediction_status.set_text(text)
+        alert = prediction.alert
+        self.prediction_alert.set_text(alert.message if alert else "")
+        self.prediction_alert.set_visible(alert is not None)
+        validation = prediction.validation
+        self.prediction_progress.set_text(
+            f"{validation.completed_sessions} completed sessions · {validation.evaluated_sessions}/{validation.eligible_sessions} evaluated · {validation.paired_coverage:.0%} paired coverage"
+        )
+        details = []
+        if validation.model_mae is not None and validation.baseline_mae is not None:
+            details.append(
+                f"Walk-forward mean error {validation.model_mae / 60:.1f} min · warming-rate baseline {validation.baseline_mae / 60:.1f} min."
+            )
+        weather = (
+            "weather filter used"
+            if prediction.status == "available" and prediction.weather_used
+            else "weather not used for ETA"
+        )
+        details.append(f"{prediction.analogue_count} current analogues · {weather}.")
+        rate = (
+            f"{prediction.historical_alert_rate:.0%}"
+            if prediction.historical_alert_rate is not None
+            else "not available"
+        )
+        details.append(
+            f"Alert replay: {prediction.alert_evaluated_runs} runs · observed alert rate {rate}, not a false-positive estimate."
+        )
+        if alert:
+            weather = (
+                "weather-filtered comparisons"
+                if alert.weather_used
+                else "weather not used for alert"
+            )
+            details.append(
+                f"Observed rise {alert.actual_rise:.1f} °C · typical {alert.typical_rise:.1f} °C · {alert.comparisons} comparisons · {weather}."
+            )
+        details.append(
+            "Advisory near-heater sensor estimate, not whole-room temperature. The range is the spread of successful past heat-ups, not a confidence interval. Interrupted heat-ups are excluded. Moving the heater, ventilation or sunlight can invalidate comparisons. Real-room accuracy is unverified until enough local sessions pass validation. No automatic action."
+        )
+        self.prediction_details.set_text("\n".join(details))
 
     @staticmethod
     def temperature_text(value):

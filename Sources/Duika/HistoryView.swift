@@ -15,6 +15,7 @@ struct HistoryView: View {
     var body: some View {
         ScrollView { content }
             .frame(minWidth: 650, minHeight: 620)
+            .onAppear { model.refreshPresentation() }
             .task {
                 model.reload()
                 while !Task.isCancelled {
@@ -49,6 +50,7 @@ struct HistoryView: View {
                 outdoorChart
                 hoverDetails
                 insights
+                HeatingEstimateView(prediction: model.prediction)
 
                 if let error = model.storageError { notice(error) }
                 if let error = model.weatherError { notice(error) }
@@ -289,6 +291,47 @@ struct HistoryView: View {
                 exportError = "Could not save the CSV file. Choose another location and try again."
             }
         }
+    }
+}
+
+struct HeatingEstimateView: View {
+    let prediction: HeatingPrediction
+    var compact = false
+    var body: some View {
+        VStack(alignment: .leading, spacing: compact ? 4 : 8) {
+            Text("Heating estimate").font(compact ? .caption.bold() : .headline)
+            if let lower = prediction.lowerMinutes, let upper = prediction.upperMinutes {
+                Text("\(lower)–\(upper) min to near Auto target").font(.callout.bold()).monospacedDigit()
+            }
+            Text(prediction.message).font(.caption).foregroundStyle(.secondary)
+            if let alert = prediction.alert {
+                Label(alert.message, systemImage: "exclamationmark.triangle").font(.caption).foregroundStyle(.orange)
+                if !compact {
+                    Text(String(format: "Observed rise %.1f °C · typical %.1f °C · %d comparisons", alert.actualRise, alert.typicalRise, alert.comparisons)).font(.caption)
+                    Text(alert.weatherUsed ? "Alert comparisons use the weather filter." : "Weather was not used for the alert comparisons.").font(.caption2)
+                }
+            }
+            if !compact {
+                let validation = prediction.validation
+                Text("\(validation.completedSessions) completed sessions · \(validation.evaluatedSessions)/\(validation.eligibleSessions) evaluated · \(Int(validation.pairedCoverage * 100))% paired coverage")
+                    .font(.caption).monospacedDigit()
+                if let model = validation.modelMAE, let baseline = validation.baselineMAE {
+                    Text(String(format: "Walk-forward mean error %.1f min · warming-rate baseline %.1f min", model / 60, baseline / 60)).font(.caption)
+                }
+                if prediction.status == .available {
+                    Text("\(prediction.analogueCount) ETA analogues · \(prediction.weatherUsed ? "weather filter used" : "weather not used")")
+                        .font(.caption2).foregroundStyle(.secondary)
+                }
+                Text("\(prediction.alertEvaluatedRuns) alert replay runs").font(.caption2).foregroundStyle(.secondary)
+                if let rate = prediction.historicalAlertRate {
+                    Text(String(format: "Historical alert frequency %.0f%% — a frequency check, not a measured false-positive rate.", rate * 100))
+                        .font(.caption2).foregroundStyle(.secondary)
+                }
+                Text("Advisory near-heater sensor estimate, not whole-room temperature. The range is the spread of successful past heat-ups, not a confidence interval. Interrupted heat-ups are excluded; moving the heater, ventilation or sunlight can invalidate comparisons. Real-room accuracy is unverified until enough local sessions pass validation. No automatic action.")
+                    .font(.caption2).foregroundStyle(.secondary)
+            }
+        }
+        .fixedSize(horizontal: false, vertical: true)
     }
 }
 

@@ -1,9 +1,53 @@
 # Verification — 2026-12-01
 
-Current release: **1.3.0**. See the [user and build guide](../README.md),
+Current release: **1.4.0**. See the [user and build guide](../README.md),
 [Unix installation guide](../unix/README.md) and [current design](design.md).
 Results below distinguish automated tests, installed-app observations and
 manual checks that have not been performed.
+
+## Version 1.4.0: local heating predictions
+
+The macOS source package build passes **108 Swift tests**, produces the signed
+release bundle and passes strict signature verification. The packaged executable
+is stripped of debug symbols; builder paths and private device values were
+checked, and the app includes its MIT license. Native synthetic renders cover
+compact estimates, full history, validation details and independent warnings.
+
+The Unix source passes **133 Python tests** and Ruff. A freshly built wheel was
+installed into an Ubuntu 24.04 environment with system GTK/Cairo, then exercised
+under Xvfb/DBus from outside the source directory. The smoke check verifies both
+tray selections, native controls, CSV, graph ranges, local learning/available
+estimates, independent slow-warming alerts, raw observations, city isolation and
+collection with windows hidden. It emits actual GDK focus/map/visibility events
+and lets GLib expiry/watchdog callbacks fire while weather is pending. Package,
+runtime, lock and weather User-Agent versions agree; strict GTK imports select
+GTK/GDK 3. The existing build workflow also checks the source on macOS and
+FreeBSD 15.1; its current run is the authority for those CI results.
+
+Shared synthetic JSON cases pin cross-platform quantization, remaining-time
+ranges and session-level baseline comparisons. Additional tests cover first
+passage at 299/300 seconds, early crossing followed by cooling/re-entry, future
+and stale rows, live-run exclusion, causal weather, coverage and gated alerts.
+Actual critical readings at the first target-band entry and first 15-minute
+checkpoint persist between normal minute samples. SQLite regressions preserve
+the 255-second early crossing and the original 900-second alert outcome through
+915-second refits, weather updates and restart, including prevention of a false
+new warning after later cooling.
+
+Cached live projections reuse historical validation without refitting on hover
+or graph-range changes. Independent expiry prevents pending weather from
+extending a stale estimate. Weather workers perform I/O; current-selection cache
+publication stays on the GTK thread. Regression tests cover city/device changes
+and stale success/error outcomes. Thirty-day synthetic benchmarks include both
+60 completed sessions and a 14-day heat-up followed by frequent short
+interruptions; both finish below 0.2 seconds in the local checks.
+
+All tests use synthetic state and disposable databases; they send no heater
+commands or indoor history to a model service. Real-room predictive accuracy,
+actual sensor calibration, physical sleep/resume, manual macOS interaction and
+real desktop tray placement remain unverified. Rendered content and synthetic
+GDK events do not establish those behaviours. Estimates stay advisory and are
+withheld until each device's recorded history passes the documented gates.
 
 ## Version 1.3.0: native off timer and history insights
 
