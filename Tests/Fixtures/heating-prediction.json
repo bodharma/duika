@@ -1,0 +1,176 @@
+{
+  "version": 1,
+  "epoch": 1700000000,
+  "scenarios": [
+    {
+      "name": "nonlinear-improves",
+      "completedSessions": 6,
+      "spacingSeconds": 86400,
+      "target": 22,
+      "knots": [
+        [
+          0,
+          20
+        ],
+        [
+          10,
+          21
+        ],
+        [
+          24,
+          21.4
+        ],
+        [
+          25,
+          21.5
+        ]
+      ],
+      "liveMinutes": 10,
+      "liveKnots": [
+        [
+          0,
+          20
+        ],
+        [
+          10,
+          21
+        ]
+      ],
+      "expected": {
+        "completed": 6,
+        "evaluated": 3,
+        "eligible": 3,
+        "pairedCoverage": 1,
+        "maeMinutes": 0,
+        "baselineMaeMinutes": 3.3333333333333335,
+        "etaEnabled": true,
+        "lowerMinutes": 15,
+        "upperMinutes": 25,
+        "medianSeconds": 900,
+        "alert": false
+      }
+    },
+    {
+      "name": "linear-no-better",
+      "completedSessions": 6,
+      "spacingSeconds": 86400,
+      "target": 22,
+      "knots": [
+        [
+          0,
+          20
+        ],
+        [
+          30,
+          21.5
+        ]
+      ],
+      "liveMinutes": 10,
+      "liveKnots": [
+        [
+          0,
+          20
+        ],
+        [
+          10,
+          20.5
+        ]
+      ],
+      "expected": {
+        "completed": 6,
+        "evaluated": 3,
+        "eligible": 3,
+        "pairedCoverage": 1,
+        "maeMinutes": 0.6666666666666666,
+        "baselineMaeMinutes": 0.3333333333333333,
+        "etaEnabled": false,
+        "alert": false
+      }
+    },
+    {
+      "name": "insufficient-history",
+      "completedSessions": 2,
+      "spacingSeconds": 86400,
+      "target": 22,
+      "knots": [
+        [
+          0,
+          20
+        ],
+        [
+          10,
+          21
+        ],
+        [
+          24,
+          21.4
+        ],
+        [
+          25,
+          21.5
+        ]
+      ],
+      "liveMinutes": 10,
+      "liveKnots": [
+        [
+          0,
+          20
+        ],
+        [
+          10,
+          21
+        ]
+      ],
+      "expected": {
+        "completed": 2,
+        "evaluated": 0,
+        "eligible": 0,
+        "pairedCoverage": 0,
+        "etaEnabled": false,
+        "alert": false
+      }
+    },
+    {
+      "name": "independent-slow-alert",
+      "completedSessions": 10,
+      "spacingSeconds": 86400,
+      "target": 22,
+      "knots": [
+        [
+          0,
+          20
+        ],
+        [
+          30,
+          21.5
+        ]
+      ],
+      "liveMinutes": 15,
+      "liveKnots": [
+        [
+          0,
+          20
+        ],
+        [
+          15,
+          20
+        ]
+      ],
+      "expected": {
+        "completed": 10,
+        "evaluated": 7,
+        "eligible": 7,
+        "pairedCoverage": 1,
+        "maeMinutes": 0.6666666666666666,
+        "baselineMaeMinutes": 0.3333333333333333,
+        "etaEnabled": false,
+        "alertEvaluated": 5,
+        "alertRate": 0,
+        "alert": true,
+        "actualRise": 0,
+        "typicalRise": 0.8,
+        "comparisons": 10
+      }
+    }
+  ]
+}

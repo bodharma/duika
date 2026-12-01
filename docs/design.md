@@ -1,4 +1,4 @@
-# Duika application design · 1.3.0
+# Duika application design · 1.4.0
 
 **Last updated:** 2026-12-01
 
@@ -50,6 +50,7 @@ Unix:  GTK controls/tray + History window
 | Heater transport | `Sources/HeaterCore`, CommonCrypto and BSD sockets | `unix/duika/core.py`, aioairctrl 0.3.1 |
 | Discovery and selection | `Sources/Duika/Duika.swift`, `HeaterDiscovery` | `unix/duika/controller.py`, `unix/duika/discovery.py` |
 | History and weather | `Sources/Duika/HistoryModel.swift`, HeaterCore history/weather clients | `unix/duika/history.py`, `unix/duika/weather.py` |
+| Local prediction | `Sources/HeaterCore/HeatingPrediction.swift`, cached by `HistoryModel` | `unix/duika/prediction.py`, cached by `History` |
 | Presentation | SwiftUI, Apple Charts | GTK 3, Cairo, AppIndicator or X11 StatusIcon |
 
 Network work runs outside UI updates. Commands are serialized, verify the
@@ -88,7 +89,11 @@ intended for a trusted LAN. Weather or storage failures leave controls available
 
 This version includes local controls, a native off timer, bounded discovery,
 device identity checks, private temperature history, analysis/CSV export and
-optional outdoor model weather. Recurring schedules, notifications,
+optional outdoor model weather, local time-to-near-target estimates and
+in-app slow-warming warnings. Predictions must pass per-device chronological
+validation against the observed warming-rate baseline. They never issue heater
+commands and are independent of the selected chart range; see the
+[prediction design](prediction-design.md). Recurring schedules, OS notifications,
 energy estimates, multi-device management and a 24/7
 collector are outside this version.
 

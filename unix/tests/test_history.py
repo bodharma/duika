@@ -9,8 +9,6 @@ from dataclasses import replace
 from pathlib import Path
 from unittest.mock import Mock, patch
 
-from test_core import report
-
 from duika.core import Snapshot
 from duika.history import (
     WEATHER_GAP,
@@ -21,6 +19,7 @@ from duika.history import (
     segments,
 )
 from duika.weather import City, Observation
+from test_core import report
 
 BASE = 1_800_000_000
 CITY_A = City("synthetic-city-a", "Synthetic Place", "Region A", "Country A", 0, 0)
@@ -229,10 +228,10 @@ class WeatherCollectionTests(unittest.IsolatedAsyncioTestCase):
             self.assertTrue(await asyncio.to_thread(entered.wait, 2))
             history.choose_city(CITY_B)
             release.set()
-            await task
+            history.finish_weather(await task)
             self.assertEqual(store.rows("outdoor", CITY_A.id, BASE, BASE), [])
             self.assertEqual(store.rows("outdoor", CITY_B.id, BASE, BASE), [])
-            await history.weather()
+            history.finish_weather(await history.weather())
             self.assertEqual(store.rows("outdoor", CITY_B.id, BASE, BASE), [(BASE, 8)])
 
     async def test_weather_uses_observation_time_and_fifteen_minute_cadence(self):
@@ -243,12 +242,12 @@ class WeatherCollectionTests(unittest.IsolatedAsyncioTestCase):
             at = [BASE]
             history = History(store, provider, clock=lambda: at[0])
             history.choose_city(CITY_A)
-            await history.weather()
-            await history.weather()
+            history.finish_weather(await history.weather())
+            history.finish_weather(await history.weather())
             provider.current.assert_called_once_with(CITY_A)
             self.assertEqual(store.latest_weather(CITY_A.id), (BASE - 60, 8))
             at[0] += 900
-            await history.weather()
+            history.finish_weather(await history.weather())
             self.assertEqual(provider.current.call_count, 2)
 
     async def test_weather_failure_does_not_stop_room_collection(self):
@@ -258,7 +257,7 @@ class WeatherCollectionTests(unittest.IsolatedAsyncioTestCase):
             provider.current.side_effect = OSError("synthetic unavailable")
             history = History(store, provider, clock=lambda: BASE)
             history.choose_city(CITY_A)
-            await history.weather()
+            history.finish_weather(await history.weather())
             self.assertTrue(history.weather_error)
             state = Snapshot.parse(report())
             history.record(state.device_id, state)

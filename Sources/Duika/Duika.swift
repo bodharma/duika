@@ -54,7 +54,8 @@ struct DuikaApp: App {
     init() {
         connectionLog.info("Starting app connection")
         let history = HistoryModel()
-        let model = HeaterModel(onReading: { [weak history] state, date in history?.record(state, at: date) })
+        let model = HeaterModel(onReading: { [weak history] state, date in history?.record(state, at: date) },
+                                onConnection: { [weak history] online in history?.setConnected(online) })
         _model = State(initialValue: model)
         _history = State(initialValue: history)
         model.start()
@@ -63,7 +64,7 @@ struct DuikaApp: App {
 
     var body: some Scene {
         MenuBarExtra {
-            HeaterPanel(model: model)
+            HeaterPanel(model: model, history: history)
         } label: {
             Image(systemName: model.online && model.snapshot?.isOn == true ? "heater.vertical.fill" : "heater.vertical")
         }
@@ -80,7 +81,9 @@ struct DuikaApp: App {
 final class HeaterModel {
     var host: String
     private(set) var snapshot: HeaterSnapshot?
-    private(set) var online = false
+    private(set) var online = false {
+        didSet { if online != oldValue { onConnection(online) } }
+    }
     private(set) var busy = false
     private(set) var error: String?
     private(set) var timerWarning: String?
@@ -92,18 +95,21 @@ final class HeaterModel {
     @ObservationIgnored private let reader: @Sendable (HeaterClient) async throws -> HeaterSnapshot
     @ObservationIgnored private let writer: @Sendable (HeaterClient, HeaterCommand) async throws -> HeaterSnapshot
     @ObservationIgnored private let onReading: @MainActor (HeaterSnapshot, Date) -> Void
+    @ObservationIgnored private let onConnection: @MainActor (Bool) -> Void
     @ObservationIgnored private var pollingTask: Task<Void, Never>?
 
     init(defaults: UserDefaults = .standard,
          finder: @escaping @Sendable () async throws -> [DiscoveredHeater] = { try await HeaterDiscovery.find() },
          reader: @escaping @Sendable (HeaterClient) async throws -> HeaterSnapshot = readHeater,
          writer: @escaping @Sendable (HeaterClient, HeaterCommand) async throws -> HeaterSnapshot = writeHeater,
-         onReading: @escaping @MainActor (HeaterSnapshot, Date) -> Void = { _, _ in }) {
+         onReading: @escaping @MainActor (HeaterSnapshot, Date) -> Void = { _, _ in },
+         onConnection: @escaping @MainActor (Bool) -> Void = { _ in }) {
         self.defaults = defaults
         self.finder = finder
         self.reader = reader
         self.writer = writer
         self.onReading = onReading
+        self.onConnection = onConnection
         host = defaults.string(forKey: "heaterHost") ?? ""
         if defaults.bool(forKey: "timerUncertain") {
             timerWarning = "The previous timer request is uncertain. Check the device timer in Philips Air+; it may still be active."
@@ -238,6 +244,7 @@ final class HeaterModel {
 
 struct HeaterPanel: View {
     @Bindable var model: HeaterModel
+    var history: HistoryModel?
     @State private var manualAddress = false
     @Environment(\.openWindow) private var openWindow
     @State private var timerHours = 1
@@ -359,6 +366,7 @@ struct HeaterPanel: View {
                           (state.timer != 0 && (state.timerRemainingMinutes ?? 0) <= 1))
             }
 
+            if let history { HeatingEstimateView(prediction: history.prediction, compact: true) }
             if let warning = model.timerWarning {
                 Label(warning, systemImage: "exclamationmark.triangle.fill")
                     .font(.callout).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true)
@@ -383,6 +391,7 @@ struct HeaterPanel: View {
         }
         .padding(18)
         .frame(width: 350)
+        .onAppear { history?.refreshPresentation() }
         .task { await model.refresh() }
     }
 

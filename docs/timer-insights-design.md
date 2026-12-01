@@ -44,7 +44,9 @@ last observation to the current time. Net warming rate uses continuous heating
 runs of at least five minutes with valid temperatures; preserve cooling as a
 negative rate and exclude gaps/missing readings. Warming uses whole actual
 temperature endpoints inside the selected range, without prorating edge values.
-Explain that this describes observed intervals, not a prediction or a full-day energy measurement.
+Explain that this describes observed intervals, not a prediction or a full-day
+energy measurement. Version 1.4.0 adds a separate [Heating estimate](prediction-design.md)
+section; it does not change these observed summary or CSV calculations.
 
 Hover shows actual timestamps, not interpolated measurements. Match the nearest
 heater observation within 45 seconds and outdoor observation within 675 seconds;

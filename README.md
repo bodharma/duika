@@ -1,4 +1,4 @@
-# Duika · 1.3.0
+# Duika · 1.4.0
 
 **Last updated:** 2026-12-01
 
@@ -68,7 +68,10 @@ coordinates are sent for weather. No location is selected automatically.
 Open-Meteo and [GeoNames](https://www.geonames.org/) attribution appears in the app.
 
 Fresh heater readings are stored about once a minute, plus changes to target,
-mode, power, heating state or sensor availability. Collection starts at launch
+mode, power, heating state or sensor availability. The first near-target
+crossing and first 15-minute prediction checkpoint are also saved immediately
+as real sensor readings, so later refreshes cannot lose those events.
+Collection starts at launch
 without opening either window and continues with both windows closed
 while Duika is running. History begins when collection starts: sleeping,
 quitting and connection loss leave gaps. City and device histories stay
@@ -88,6 +91,43 @@ state, not device identifiers, addresses, city names or coordinates. Keep
 personal exports outside the public source checkout. See the
 [timer and insights design](docs/timer-insights-design.md) for calculation and
 CSV column details.
+
+## Local heating estimates and alerts
+
+The controls and History window include **Heating estimate**. Duika learns
+from completed Auto heat-up sessions for the selected heater over the last
+30 days, independently of the displayed chart range. It compares actual time
+remaining in similar past sessions and optionally filters by comparable outdoor
+temperature for the chosen city. Weather is omitted when suitable observations
+are unavailable; the UI says whether it was used.
+
+An estimate describes reaching **within 0.5 °C of the Auto target near the
+heater**. It shows a range in five-minute steps, not an exact countdown. Learning
+requires observed heater starts or target changes, an initial deficit of at
+least 1 °C and an uninterrupted observed completion. No estimate appears until
+there are at least six completed sessions and three independently evaluated
+sessions, with better errors than the existing warming-rate baseline. The
+validation details show the actual evidence and coverage. “Learning” or
+“not validated” is expected with short or unsuitable history.
+
+A separate, history-checked warning can flag unusually slow warming after
+15 minutes of mostly active heating. It compares observed temperature rise,
+states **cause unknown**, and never diagnoses an open window or heater fault.
+It needs sufficient comparable sessions and its own historical replay check;
+it can remain unavailable even when an ETA is ready. Warnings appear inside
+Duika, without system notifications.
+
+Both features are advisory and run locally with no new account, model download,
+API key, GPU or heater commands. They stop showing estimates/alerts for
+disconnected, stale, off, non-Auto or unknown state. They do not schedule heating
+or change a target. Moving the heater, ventilation and other heat sources can
+make past sessions unrepresentative. Only successful observed heat-ups train
+the ETA, so this is not a guarantee that the target will be reached.
+
+The [prediction design](docs/prediction-design.md) specifies matching, accuracy
+gates and alert thresholds. Charts, observed summaries and CSV retain their
+existing measurement-only meanings; predictions are not inserted into history
+or exported as measurements.
 
 ## macOS source build
 

@@ -199,7 +199,12 @@ def segments(points, max_gap):
 
 
 class History:
-    def __init__(self, store=None, provider=None, clock=time.time):
+    def __init__(self, store=None, provider=None, clock=time.time, *, predictor=None):
+        if predictor is None:
+            from .prediction import predict
+
+            predictor = predict
+        self.predictor = predictor
         self.provider, self.clock = provider or WeatherProvider(), clock
         self.store = store
         self.error = ""
@@ -209,17 +214,167 @@ class History:
         self.weather_busy = False
         self.next_weather = 0
         self.city = None
+        self.device_id = None
+        self.connected = None
+        self.fresh_observation = False
+        self._observation = None
+        self._learned_room = []
+        self._empty_prediction = predictor(
+            [], [], self.clock(), fresh_observation=False
+        )
+        self._learned_prediction = self._empty_prediction
+        self.prediction = self._empty_prediction.withholding("freshObservation")
         try:
             self.store = store if store is not None else HistoryStore()
             self.city = self.store.selected_city()
         except (OSError, sqlite3.Error, ValueError, WeatherError):
             self.store = None
-            self.error = "History is unavailable. Heater controls still work."
+            self.storage_failed("History is unavailable. Heater controls still work.")
+
+    @property
+    def prediction_message(self):
+        if self.prediction.status == "nearTarget":
+            return "Near target — estimates require at least 1 °C remaining."
+        if self.prediction.status == "validationFailed":
+            return "Local validation has not passed the accuracy and coverage gates."
+        return self.prediction.message
+
+    @property
+    def prediction_expires_at(self):
+        if self.connected and self.fresh_observation and self._observation is not None:
+            return self._observation.timestamp + ROOM_GAP
+        return None
+
+    def select_device(self, device_id):
+        if device_id == self.device_id:
+            self.refresh_prediction_state()
+            return
+        self.device_id = device_id
+        self.connected = None
+        self.fresh_observation = False
+        self._observation = None
+        self._refresh_learning(self.clock())
+
+    @staticmethod
+    def _sample_key(row):
+        if (
+            row is None
+            or row.temperature is None
+            or row.target is None
+            or not math.isfinite(row.temperature)
+            or not -50 <= row.temperature <= 100
+            or not math.isfinite(row.target)
+            or not 1 <= row.target <= 37
+        ):
+            return None
+        return (
+            row.power,
+            row.mode,
+            math.floor(row.target * 10 + 0.5),
+            math.floor(row.temperature * 10 + 0.5),
+            row.heating,
+        )
+
+    def refresh_prediction_state(self, now=None):
+        now = self.clock() if now is None else now
+        result = self._learned_prediction
+        status = None
+        latest = self._observation
+        if self.store is None or result.status == "storageUnavailable":
+            status = "storageUnavailable"
+        elif self.connected is False:
+            status = "offline"
+        elif not self.fresh_observation:
+            status = "freshObservation"
+        elif latest is None or not 0 <= now - latest.timestamp <= ROOM_GAP:
+            status = "stale"
+        elif latest.power == 0:
+            status = "off"
+        elif latest.power != 1 or latest.mode is None:
+            status = "unknown"
+        elif latest.mode != 0:
+            status = "nonAuto"
+        elif self._sample_key(latest) is None or latest.heating not in (
+            0,
+            -16,
+            65,
+            66,
+            67,
+        ):
+            status = "unknown"
+        self.prediction = result.withholding(status) if status else result
+        return self.prediction
+
+    def _refresh_learning(self, now):
+        if not self.store:
+            self._clear_learning()
+            return
+        try:
+            since = max(0, now - 30 * 86400)
+            self._learned_room = (
+                self.store.rows("room", self.device_id, since, now)
+                if self.device_id
+                else []
+            )
+            outdoor = (
+                self.store.rows("outdoor", self.city.id, since, now)
+                if self.city and not self.weather_error
+                else []
+            )
+            self._learned_prediction = self.predictor(self._learned_room, outdoor, now)
+            self._project_observation(now)
+            self.refresh_prediction_state(now)
+        except Exception:
+            # Advisory learning must never disable manual heater controls.
+            self._clear_learning()
+
+    def _project_observation(self, now):
+        if self._learned_prediction.status == "storageUnavailable":
+            return
+        if self._observation is not None and self.fresh_observation:
+            try:
+                self._learned_prediction = (
+                    self._learned_prediction.updating_observation(
+                        self._observation, now
+                    )
+                )
+            except Exception:
+                self._clear_learning()
+
+    def _clear_learning(self):
+        self._learned_room = []
+        self._learned_prediction = self._empty_prediction.withholding(
+            "storageUnavailable"
+        )
+        self.prediction = self._learned_prediction
+
+    def storage_failed(self, message):
+        self.error = message
+        self._clear_learning()
 
     def record(self, device_id, state):
-        if not self.store or not device_id:
-            return
         at = self.clock()
+        changed_device = device_id != self.device_id
+        if changed_device:
+            self.device_id = device_id
+            self._learned_room = []
+        self.connected = state is not None
+        self.fresh_observation = state is not None
+        self._observation = (
+            RoomRow(
+                at,
+                state.temperature,
+                state.target,
+                int(state.power),
+                state.mode,
+                state.heating,
+            )
+            if state is not None
+            else None
+        )
+        if not self.store or not device_id:
+            self.refresh_prediction_state(at)
+            return
         signature = (
             None
             if state is None
@@ -232,32 +387,79 @@ class History:
             )
         )
         previous = self.last.get(device_id)
+        critical = False
+        if (
+            self._observation is not None
+            and not changed_device
+            and self._learned_prediction.status != "storageUnavailable"
+        ):
+            try:
+                critical = self._learned_prediction.requires_recording_observation(
+                    self._observation
+                )
+            except Exception:
+                self._clear_learning()
         if (
             previous
+            and not changed_device
+            and not critical
             and signature == previous[1]
             and (state is None or 0 <= at - previous[0] < 60)
         ):
+            if changed_device:
+                self._refresh_learning(at)
+            else:
+                self._project_observation(at)
+                self.refresh_prediction_state(at)
             return
         try:
             self.store.room(device_id, at, state)
             self.last[device_id] = (at, signature)
             self.error = ""
+            self._refresh_learning(at)
         except (OSError, sqlite3.Error, ValueError):
-            self.error = "Could not save history. Heater controls still work."
+            self.storage_failed("Could not save history. Heater controls still work.")
 
     def choose_city(self, city):
         if not self.store:
             return False
+        if city == self.city:
+            return True
         try:
             self.store.select_city(city)
         except (OSError, sqlite3.Error, ValueError):
-            self.error = "Could not save the selected city."
+            self.storage_failed("Could not save the selected city.")
             return False
         self.city = city
         self.generation += 1
         self.next_weather = 0
         self.weather_error = ""
+        self._refresh_learning(self.clock())
         return True
+
+    def finish_weather(self, outcome):
+        """Publish on the application's main thread after worker I/O completes."""
+        if outcome is None:
+            return
+        generation, city_id, error = outcome
+        if (
+            generation != self.generation
+            or self.city is None
+            or city_id != self.city.id
+        ):
+            return
+        if error == "storage":
+            self.storage_failed(
+                "Could not save weather history. Heater controls still work."
+            )
+        elif error == "weather":
+            first_failure = not self.weather_error
+            self.weather_error = "Weather is unavailable; no new reading was saved."
+            if first_failure:
+                self._refresh_learning(self.clock())
+        else:
+            self.weather_error = ""
+            self._refresh_learning(self.clock())
 
     async def weather(self):
         if (
@@ -266,17 +468,20 @@ class History:
             or self.weather_busy
             or self.clock() < self.next_weather
         ):
-            return
+            return None
         city, generation = self.city, self.generation
         self.weather_busy = True
         self.next_weather = self.clock() + 900
         try:
             observation = await asyncio.to_thread(self.provider.current, city)
-            if generation == self.generation and city.id == self.city.id:
+            if generation != self.generation or city.id != self.city.id:
+                return None
+            try:
                 self.store.outdoor(city.id, observation)
-                self.weather_error = ""
+            except (sqlite3.Error, OSError):
+                return generation, city.id, "storage"
+            return generation, city.id, None
         except Exception:
-            if generation == self.generation:
-                self.weather_error = "Weather is unavailable; no new reading was saved."
+            return generation, city.id, "weather"
         finally:
             self.weather_busy = False

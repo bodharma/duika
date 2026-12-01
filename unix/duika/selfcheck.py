@@ -4,17 +4,18 @@ import csv
 import io
 import os
 import tempfile
+import threading
 import time
 from dataclasses import replace
 from datetime import datetime
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
-from gi.repository import GLib, Gtk
+from .app import App
+from gi.repository import Gdk, GLib, Gtk
 
 from .analysis import csv_data
-from .app import App
 from .core import HeaterError, Snapshot, command_values
 from .history import RANGES, History, HistoryStore
 from .weather import City, Observation
@@ -140,15 +141,15 @@ def check_timer(app):
     )
     app.refresh()
     settle(app)
-    assert app.timer_warning.get_visible(), (
-        "A normal poll must retain timer uncertainty"
-    )
+    assert (
+        app.timer_warning.get_visible()
+    ), "A normal poll must retain timer uncertainty"
     controller.state = initial
     app.refresh()
     settle(app)
-    assert not app.timer_warning.get_visible(), (
-        "A verified 0/0 reading clears timer uncertainty"
-    )
+    assert (
+        not app.timer_warning.get_visible()
+    ), "A verified 0/0 reading clears timer uncertainty"
     controller.state = replace(initial, power=False, timer=2, remaining=60)
     app.render()
     assert not app.off_timer.get_sensitive() and not app.apply_timer.get_sensitive()
@@ -174,17 +175,17 @@ def check_timer(app):
     assert controller.commands == before, "Selecting a timer must not send it"
     app.refresh()
     settle(app)
-    assert app.off_timer.get_active_id() == "2", (
-        "A poll must preserve the pending one-hour selection"
-    )
+    assert (
+        app.off_timer.get_active_id() == "2"
+    ), "A poll must preserve the pending one-hour selection"
     assert controller.commands == before
     controller.timer_uncertain = True
     app.render()
     app.apply_timer.clicked()
     settle(app)
-    assert not app.timer_warning.get_visible(), (
-        "A confirmed explicit timer action clears uncertainty"
-    )
+    assert (
+        not app.timer_warning.get_visible()
+    ), "A confirmed explicit timer action clears uncertainty"
     assert (
         controller.state.timer,
         controller.state.remaining,
@@ -202,9 +203,9 @@ def check_timer(app):
     assert controller.commands[len(before) :] == [("D03110", 2), ("D03110", 0)]
     app.apply_timer.clicked()
     settle(app)
-    assert len(controller.commands) == len(before) + 2, (
-        "Canceling a clear timer must not write"
-    )
+    assert (
+        len(controller.commands) == len(before) + 2
+    ), "Canceling a clear timer must not write"
 
 
 def check_export(window, app, at):
@@ -231,9 +232,9 @@ def check_export(window, app, at):
         ):
             window.export_button.clicked()
         exported = Path(directory) / "duika-history.csv"
-        assert exported.read_bytes() == expected, (
-            "Export must snapshot displayed sources/range at click"
-        )
+        assert (
+            exported.read_bytes() == expected
+        ), "Export must snapshot displayed sources/range at click"
         rows = list(csv.reader(io.StringIO(exported.read_text())))
         assert all(len(row) == 9 for row in rows)
         assert "CSV saved" in window.export_status.get_text()
@@ -348,9 +349,9 @@ def check_history(app, at, provider, image_path=None):
         .astimezone()
         .isoformat(sep=" ", timespec="milliseconds")
     )
-    assert f"Room {observed}: —" in window.hover_label.get_text(), (
-        "Hover must retain the nearest missing observation"
-    )
+    assert (
+        f"Room {observed}: —" in window.hover_label.get_text()
+    ), "Hover must retain the nearest missing observation"
     assert "Outdoors" in window.hover_label.get_text()
     check_export(window, app, at)
     now = at[0]
@@ -377,6 +378,239 @@ def check_history(app, at, provider, image_path=None):
     assert not window.window.get_visible() and not app.window.get_visible()
     app.menu.get_children()[2].activate()
     assert window.window.get_visible(), "Tray History action did not reopen window"
+
+
+def check_predictions(app, at):
+    original_history = app.history
+    original_state = app.controller.state
+    window = app.history_window
+    now = at[0]
+    provider = SyntheticWeather(lambda: at[0])
+
+    def value_at(knots, minute):
+        for (left, low), (right, high) in zip(knots, knots[1:]):
+            if left <= minute <= right:
+                return low + (high - low) * (minute - left) / (right - left)
+        return knots[-1][1]
+
+    with tempfile.TemporaryDirectory() as directory:
+
+        def install(name, completed, knots, live_minutes, live_knots):
+            store = HistoryStore(Path(directory) / (name + ".sqlite3"))
+            live_start = at[0] - live_minutes * 60
+            base = replace(original_state, power=True, mode=0, target=22, heating=65)
+            for index in range(completed, 0, -1):
+                start = live_start - index * 86400
+                store.room(
+                    base.device_id,
+                    start - 60,
+                    replace(base, power=False, temperature=20),
+                )
+                for minute in range(knots[-1][0] + 1):
+                    store.room(
+                        base.device_id,
+                        start + minute * 60,
+                        replace(base, temperature=value_at(knots, minute)),
+                    )
+                store.room(
+                    base.device_id,
+                    start + (knots[-1][0] + 1) * 60,
+                    replace(base, power=False, temperature=knots[-1][1]),
+                )
+            store.room(
+                base.device_id,
+                live_start - 60,
+                replace(base, power=False, temperature=live_knots[0][1]),
+            )
+            for minute in range(live_minutes + 1):
+                store.room(
+                    base.device_id,
+                    live_start + minute * 60,
+                    replace(base, temperature=value_at(live_knots, minute)),
+                )
+            history = History(store, provider, clock=lambda: at[0])
+            history.select_device(base.device_id)
+            current = replace(base, temperature=value_at(live_knots, live_minutes))
+            history.record(base.device_id, current)
+            app.history = history
+            app.controller.state = current
+            window.history = history
+            app.render()
+            window.refresh()
+            return history
+
+        try:
+            history = install(
+                "learning", 0, [[0, 20], [25, 21.5]], 0, [[0, 20], [1, 20]]
+            )
+            assert history.prediction.status == "learning"
+            assert app.estimate_status.get_text().count("completed heat-ups") == 1
+            nonlinear = [[0, 20], [10, 21], [24, 21.4], [25, 21.5]]
+            history = install("available", 6, nonlinear, 10, nonlinear)
+            assert history.prediction.status == "available"
+            assert "15–25 min" in app.estimate_status.get_text()
+            assert "15–25 min" in window.prediction_status.get_text()
+            derive = Mock(wraps=history.predictor)
+            history.predictor = derive
+            for hours, _label in RANGES:
+                window.ranges.set_active_id(str(hours))
+                settle(app)
+            window.hover(window.canvas, SimpleNamespace(x=62))
+            derive.assert_not_called()
+            at[0] += 15
+            current = replace(app.controller.state, temperature=20.9)
+            app.controller.state = current
+            history.record(current.device_id, current)
+            derive.assert_not_called()
+            at[0] += 15
+            current = replace(app.controller.state, temperature=21.6)
+            app.controller.state = current
+            history.record(current.device_id, current)
+            app.render_prediction()
+            assert history.prediction.status == "nearTarget"
+            assert "15–25 min" not in app.estimate_status.get_text()
+            assert (
+                history.prediction.alert is None
+                and not window.prediction_alert.get_visible()
+            )
+            assert (
+                derive.call_count == 1
+            ), "The real first near-target observation must be recorded"
+
+            history = install("events", 6, nonlinear, 10, nonlinear)
+            derive = Mock(wraps=history.predictor)
+            history.predictor = derive
+            for surface in (app.window, window.window):
+                for signal, event_type in (
+                    ("focus-in-event", Gdk.EventType.FOCUS_CHANGE),
+                    ("map-event", Gdk.EventType.MAP),
+                    ("visibility-notify-event", Gdk.EventType.VISIBILITY_NOTIFY),
+                ):
+                    history.record(app.controller.device_id, app.controller.state)
+                    app.render_prediction()
+                    assert history.prediction.status == "available"
+                    before = derive.call_count
+                    at[0] += 91
+                    surface.emit(signal, Gdk.Event.new(event_type))
+                    assert (
+                        history.prediction.status == "stale"
+                    ), f"{signal} must refresh stale visibility"
+                    assert derive.call_count == before
+
+            # Exercise the actual GLib expiry source across the inclusive 90s boundary.
+            deadline = history.prediction_expires_at
+            if app.prediction_timer is not None:
+                GLib.source_remove(app.prediction_timer)
+            app.prediction_timer = app.prediction_deadline = None
+            clock_calls = [0]
+
+            def crossing_clock():
+                clock_calls[0] += 1
+                return deadline - 0.001 if clock_calls[0] == 1 else deadline + 0.001
+
+            history.clock = crossing_clock
+            app.render_prediction()
+            assert clock_calls[0] == 1 and app.prediction_timer is not None
+            wait_until(
+                lambda: history.prediction.status == "stale",
+                "Cross-boundary GLib expiry did not fire",
+            )
+            history.clock = lambda: deadline
+            app.render_prediction()
+            assert (
+                history.prediction.status == "available"
+                and app.prediction_timer is not None
+            )
+            history.clock = lambda: deadline + 0.001
+            wait_until(
+                lambda: history.prediction.status == "stale",
+                "Inclusive-boundary GLib expiry did not fire",
+            )
+            history.clock = lambda: at[0]
+            history.record(app.controller.device_id, app.controller.state)
+            app.render_prediction()
+            assert history.prediction.status == "available"
+
+            # The independent watchdog must work while the weather await is pending.
+            entered, release = threading.Event(), threading.Event()
+
+            def pending_weather(_city):
+                entered.set()
+                if not release.wait(3):
+                    raise TimeoutError("synthetic release timeout")
+                return Observation(at[0], 8)
+
+            history.provider = SimpleNamespace(current=pending_weather)
+            history.choose_city(provider.cities[0])
+            app.collect_weather()
+            wait_until(entered.is_set, "Synthetic weather did not start")
+            try:
+                before = derive.call_count
+                at[0] += 91
+                wait_until(
+                    lambda: history.prediction.status == "stale",
+                    "Independent stale watchdog did not fire during pending weather",
+                )
+                assert "stale" in app.estimate_status.get_text().lower()
+                assert "stale" in window.prediction_status.get_text().lower()
+                assert derive.call_count == before
+            finally:
+                release.set()
+                wait_until(
+                    lambda: not history.weather_busy, "Synthetic weather did not finish"
+                )
+
+            linear = [[0, 20], [30, 21.5]]
+            history = install("slow", 10, linear, 15, [[0, 20], [15, 20]])
+            assert (
+                history.prediction.status == "validationFailed"
+                and history.prediction.alert is not None
+            )
+            assert (
+                app.estimate_alert.get_visible()
+                and "slower" in app.estimate_alert.get_text()
+            )
+            assert (
+                window.prediction_alert.get_visible()
+                and "baseline" in window.prediction_details.get_text()
+            )
+            at[0] += 15
+            current = replace(app.controller.state, temperature=21.6)
+            app.controller.state = current
+            history.record(current.device_id, current)
+            app.render_prediction()
+            assert (
+                history.prediction.status == "nearTarget"
+                and history.prediction.alert is not None
+            )
+            assert (
+                app.estimate_alert.get_visible()
+                and window.prediction_alert.get_visible()
+            )
+            history.record(app.controller.device_id, None)
+            app.render_prediction()
+            assert history.prediction.status == "offline"
+            assert (
+                not app.estimate_alert.get_visible()
+                and not window.prediction_alert.get_visible()
+            )
+            history.record(
+                app.controller.device_id,
+                replace(app.controller.state, temperature=None),
+            )
+            app.render_prediction()
+            assert (
+                history.prediction.status == "unknown"
+                and history.prediction.alert is None
+            )
+            assert at[0] >= now
+        finally:
+            app.history = original_history
+            app.controller.state = original_state
+            window.history = original_history
+            window.ranges.set_active_id("3")
+            app.render()
+            window.refresh()
 
 
 def run():
@@ -431,9 +665,9 @@ def run():
             app.present()
             settle(app)
             assert not app.target.get_visible() and app.unknown_target.get_visible()
-            assert app.unknown_target.get_text() == "—", (
-                "Unknown target must not display a made-up temperature"
-            )
+            assert (
+                app.unknown_target.get_text() == "—"
+            ), "Unknown target must not display a made-up temperature"
             assert len(controller.commands) == 5
             controller.state = replace(controller.state, target=23)
             app.render()
@@ -447,7 +681,9 @@ def run():
                 provider,
                 os.environ.get("DUIKA_SELF_CHECK_IMAGE") if not status_icon else None,
             )
+            check_predictions(app, at)
             controller.state = None
+            app.history.record(controller.device_id, None)
             app.render()
             assert not app.power.get_sensitive() and not app.mode.get_sensitive()
             assert (
@@ -460,5 +696,5 @@ def run():
             assert not app.worker.thread.is_alive()
             temporary.cleanup()
     print(
-        "GTK smoke passed: indicator selection, X11 fallback, all controls, timer guards/apply/cancel, history hover/insights/CSV/Cairo, five ranges, city isolation, closed-window collection, offline safety; no network."
+        "GTK smoke passed: indicator selection, X11 fallback, all controls, timer guards/apply/cancel, history hover/insights/CSV/Cairo, cached local predictions/independent alert/expiry, five ranges, city isolation, closed-window collection, offline safety; no network."
     )

@@ -11,7 +11,8 @@ from pathlib import Path
 import gi
 
 gi.require_version("Gtk", "3.0")
-from gi.repository import GLib, Gtk  # noqa: E402
+gi.require_version("Gdk", "3.0")
+from gi.repository import Gdk, GLib, Gtk  # noqa: E402
 
 from . import __version__  # noqa: E402
 from .controller import Controller  # noqa: E402
@@ -66,6 +67,10 @@ class App:
         self.controller = controller
         self.history = history if history is not None else History()
         self.history_window = None
+        self.history.select_device(controller.device_id)
+        self.prediction_timer = None
+        self.prediction_deadline = None
+        self.prediction_watchdog_timer = None
         self.worker = Worker()
         self.busy = False
         self.rendering = False
@@ -78,6 +83,9 @@ class App:
         self.window.set_default_size(340, 360)
         self.window.set_border_width(20)
         self.window.connect("delete-event", self.hide)
+        self.window.add_events(Gdk.EventMask.VISIBILITY_NOTIFY_MASK)
+        for event_name in ("focus-in-event", "map-event", "visibility-notify-event"):
+            self.window.connect(event_name, self.prediction_event)
         box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
         self.window.add(box)
         title = Gtk.Label(label="Duika · Philips CX3120")
@@ -86,6 +94,18 @@ class App:
         self.summary = Gtk.Label(label="Searching for heater…")
         self.summary.set_line_wrap(True)
         box.pack_start(self.summary, False, False, 0)
+        self.estimate_status = Gtk.Label()
+        self.estimate_status.set_line_wrap(True)
+        self.estimate_status.set_max_width_chars(42)
+        self.estimate_status.set_tooltip_text(
+            "Local advisory for the sensor near the heater; no automatic action"
+        )
+        box.pack_start(self.estimate_status, False, False, 0)
+        self.estimate_alert = Gtk.Label()
+        self.estimate_alert.set_line_wrap(True)
+        self.estimate_alert.set_max_width_chars(42)
+        self.estimate_alert.set_no_show_all(True)
+        box.pack_start(self.estimate_alert, False, False, 0)
         self.message = Gtk.Label()
         self.message.set_line_wrap(True)
         self.message.set_max_width_chars(42)
@@ -209,12 +229,16 @@ class App:
             self.tray.connect("popup-menu", self.popup)
         self.window.show_all()
         self.render()
+        self.prediction_watchdog_timer = GLib.timeout_add(
+            1000, self.prediction_watchdog
+        )
         if start:
             self.refresh()
             self.collect_weather()
             self.timer = GLib.timeout_add_seconds(15, self.poll)
 
     def present(self, *_):
+        self.render_prediction()
         self.window.show_all()
         self.window.present()
 
@@ -259,6 +283,7 @@ class App:
         self.run(self.controller.refresh(search=search))
 
     def poll(self):
+        self.render_prediction()
         self.refresh()
         self.collect_weather()
         return not self.closed
@@ -275,16 +300,73 @@ class App:
     def collect_weather(self):
         if self.closed:
             return
+        history = self.history
 
-        def complete(_error, _result):
-            if not self.closed:
+        def complete(_error, outcome):
+            if not self.closed and self.history is history:
+                history.finish_weather(outcome)
+                self.render_prediction()
                 self.refresh_history()
             return False
 
-        self.worker.submit(self.history.weather(), complete)
+        self.worker.submit(history.weather(), complete)
+
+    def render_prediction(self):
+        now = self.history.clock()
+        prediction = self.history.refresh_prediction_state(now)
+        text = "Heating estimate"
+        if (
+            prediction.lower_minutes is not None
+            and prediction.upper_minutes is not None
+        ):
+            text += f": {prediction.lower_minutes}–{prediction.upper_minutes} min"
+        text += "\n" + self.history.prediction_message
+        self.estimate_status.set_text(text)
+        self.estimate_alert.set_text(
+            prediction.alert.message if prediction.alert else ""
+        )
+        self.estimate_alert.set_visible(prediction.alert is not None)
+        if self.history_window is not None:
+            self.history_window.render_prediction()
+        deadline = self.history.prediction_expires_at
+        if prediction.status == "stale":
+            deadline = None
+        if deadline != self.prediction_deadline:
+            if self.prediction_timer is not None:
+                GLib.source_remove(self.prediction_timer)
+                self.prediction_timer = None
+            self.prediction_deadline = deadline
+            if deadline is not None:
+                self.prediction_timer = GLib.timeout_add(
+                    max(1, int((deadline - now) * 1000) + 1), self.expire_prediction
+                )
+
+    def prediction_event(self, *_):
+        if not self.closed:
+            self.render_prediction()
+        return False
+
+    def prediction_watchdog(self):
+        if self.closed:
+            return False
+        self.render_prediction()
+        return True
+
+    def expire_prediction(self):
+        self.prediction_timer = None
+        self.prediction_deadline = None
+        if not self.closed:
+            self.render_prediction()
+        return False
 
     def choose_device(self, widget):
-        if not self.rendering and widget.get_active_id():
+        if (
+            not self.rendering
+            and not self.busy
+            and not self.closed
+            and widget.get_active_id()
+        ):
+            self.history.select_device(widget.get_active_id())
             self.run(self.controller.select(widget.get_active_id()))
 
     def change_mode(self, widget):
@@ -408,6 +490,7 @@ class App:
                     str(state.mode) if state.mode is not None else None
                 )
                 self.oscillation.set_active(state.oscillation is True)
+            self.render_prediction()
         finally:
             self.rendering = False
 
@@ -417,6 +500,12 @@ class App:
         self.closed = True
         if self.timer:
             GLib.source_remove(self.timer)
+        if self.prediction_timer is not None:
+            GLib.source_remove(self.prediction_timer)
+            self.prediction_timer = None
+        if self.prediction_watchdog_timer is not None:
+            GLib.source_remove(self.prediction_watchdog_timer)
+            self.prediction_watchdog_timer = None
         if self.tray:
             self.tray.set_visible(False)
         self.window.destroy()

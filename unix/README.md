@@ -1,4 +1,4 @@
-# Duika for Linux and FreeBSD · 1.3.0
+# Duika for Linux and FreeBSD · 1.4.0
 
 **Last updated:** 2026-12-01
 
@@ -21,7 +21,7 @@ python3 -m venv --system-site-packages .venv
 . .venv/bin/activate
 python -m pip install --upgrade pip build
 python -m build --wheel
-python -m pip install dist/duika-1.3.0-py3-none-any.whl
+python -m pip install dist/duika-1.4.0-py3-none-any.whl
 duika
 ```
 
@@ -46,7 +46,7 @@ python3.12 -m venv --system-site-packages .venv
 . .venv/bin/activate
 python -m pip install --upgrade pip build
 python -m build --wheel
-python -m pip install dist/duika-1.3.0-py3-none-any.whl
+python -m pip install dist/duika-1.4.0-py3-none-any.whl
 duika
 ```
 
@@ -54,7 +54,7 @@ The same Python source serves Linux and FreeBSD; FreeBSD interface discovery rea
 
 ## Updating an existing installation
 
-Choose **Quit** from Duika's tray menu or controls window. From the existing checkout, run `git pull --ff-only`, then repeat your platform's wheel build/install commands above in the same virtualenv and launch `duika` again. The install commands target version 1.3.0. Reinstalling the wheel preserves the settings and history stored outside the source checkout and virtualenv; keep the local data files listed below.
+Choose **Quit** from Duika's tray menu or controls window. From the existing checkout, run `git pull --ff-only`, then repeat your platform's wheel build/install commands above in the same virtualenv and launch `duika` again. The install commands target version 1.4.0. Reinstalling the wheel preserves the settings and history stored outside the source checkout and virtualenv; keep the local data files listed below.
 
 ## Desktop launcher and tray requirements
 
@@ -117,7 +117,7 @@ No real heater write test is part of the build or self-check. Successful synthet
 
 Open **History…** from the tray or **History** in the controls window. The separate window defaults to **3 hours**; the exact choices are **3 hours**, **12 hours**, **24 hours**, **3 days** and **7 days**. The blue room line measures near the heater; the orange stepped line appears only for an active Auto target (power on, Auto mode, known target). The smaller green outdoor plot has its own labelled Celsius scale and shares the time axis. The coloured strip shows reported heating, idle, fan, off or unknown activity; power-on alone never means heating.
 
-The running app starts collection at launch and records fresh room/status snapshots about once a minute and immediately when power, mode, target, reported heating state or sensor availability changes. Collection continues with both windows hidden while the process runs. Closing the controls window hides it when a tray host is available; without a tray host, closing it quits the app. It records no past room data at first launch and never carries an old reading forward as a new measurement. Missing readings and disconnected periods break the line; sleep/long gaps also break room lines after 90 seconds and outdoor lines after 22.5 minutes. Lines stop at their last observation. No background service or login autostart is installed.
+The running app starts collection at launch and records fresh room/status snapshots about once a minute and immediately when power, mode, target, reported heating state or sensor availability changes. The actual first near-target crossing and first 15-minute prediction checkpoint are saved immediately even between minute samples; these remain real sensor rows with the same schema and CSV columns. Collection continues with both windows hidden while the process runs. Closing the controls window hides it when a tray host is available; without a tray host, closing it quits the app. It records no past room data at first launch and never carries an old reading forward as a new measurement. Missing readings and disconnected periods break the line; sleep/long gaps also break room lines after 90 seconds and outdoor lines after 22.5 minutes. Lines stop at their last observation. No background service or login autostart is installed.
 
 City search is inside the History window. Type at least two characters in **City name**, click **Search city** (or press Enter), then select the correct city, region and country from the result dropdown. Search requests English names (`language=en`), while Unicode input and the provider's returned spelling are preserved. Existing saved city names are not translated or reset. There is no default location, GPS lookup or account/API key. Search terms go only to `https://geocoding-api.open-meteo.com/v1/search`; the selected coordinates go only to `https://api.open-meteo.com/v1/forecast` for Celsius `temperature_2m` current data every 15 minutes. Normal TLS certificate checks apply, redirects are rejected, and responses have time/size/value validation. A city change keeps histories separate and discards late responses from an old selection. Weather/storage failures do not disable heater controls.
 
@@ -151,3 +151,33 @@ Net warming is the signed temperature change divided by time, weighted across co
 Click **Export CSV…** and choose a file in the native save dialog. The app snapshots the currently displayed range and selected heater/city when clicked, so collection or range changes during the save dialog do not change that export. Saving is atomic; a save error is visible and heater controls/collection continue.
 
 The UTF-8 CSV contains nine columns: `timestamp_utc,source,room_c,target_c,active_target_c,outdoor_c,power_on,mode,heating_status`. UTC ISO 8601 timestamps include milliseconds; rows use CRLF and chronological order, with heater rows before weather rows at equal timestamps. Raw targets remain available, while `active_target_c` is filled only with power on in Auto mode. Missing values are empty; rows are not resampled or gap-filled. There are no device/city IDs, names, addresses or coordinates. No settings/history migration or automatic deletion is performed.
+
+
+## Local heating estimates and alerts
+
+The controls and History window show **Heating estimate**, learned locally from
+this heater's last 30 days, independently of the selected chart range. Completed
+Auto heat-ups need an observed start/target change, at least 1 °C initial deficit
+and uninterrupted observations through reaching within 0.5 °C of target.
+Interrupted sessions do not train the ETA. At least six completed sessions and
+three chronological validation sessions are needed; the learned estimate must
+outperform the existing warming-rate baseline before any minute range appears.
+Validation details show evaluated sessions, coverage and errors. Short history
+or weak evidence shows a learning/unavailable status, not a guessed countdown.
+
+Matching uses actual remaining times from similar sessions, with optional
+comparable weather from the selected city when enough suitable observations
+exist. The UI says whether weather was used. Minute ranges use five-minute
+steps and describe the sensor near the heater, not whole-apartment temperature.
+A separately checked in-app warning compares temperature rise after 15 minutes
+of mostly active heating with comparable past runs; it states cause unknown.
+It needs its own sufficient-history replay check and does not send a system
+notification. Known disconnects, stale readings, off/non-Auto and unknown state
+suppress both features. Restart waits for a fresh observation.
+
+All calculations stay on this computer, use existing history and add no model
+service, account, GPU, API key, dependency or database migration. Predictions
+never send heater commands, schedule starts, or change targets. They remain
+advisory: successful-session selection, a moved heater, ventilation and other
+heat sources can make estimates misleading. Raw charts, summaries and CSV
+remain measurement-only. See the [algorithm and thresholds](../docs/prediction-design.md).
