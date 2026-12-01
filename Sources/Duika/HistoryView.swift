@@ -2,12 +2,15 @@ import AppKit
 import Charts
 import HeaterCore
 import SwiftUI
+import UniformTypeIdentifiers
 
 struct HistoryView: View {
     @Bindable var model: HistoryModel
     @State private var choosingCity = false
+    @State private var inspectedDate: Date?
+    @State private var exportError: String?
 
-    private var plots: HistoryPlot { HistoryPlot(room: model.room, outdoor: model.outdoor) }
+    private var plots: HistoryPlot { model.plots }
 
     var body: some View {
         ScrollView { content }
@@ -30,6 +33,8 @@ struct HistoryView: View {
                             .font(.caption).foregroundStyle(.secondary)
                     }
                     Spacer()
+                    Button("Export CSV") { exportCSV() }
+                        .disabled(model.room.isEmpty && model.outdoor.isEmpty)
                     Button(model.city?.name ?? "Choose city", systemImage: "location") { choosingCity = true }
                         .popover(isPresented: $choosingCity) { CityChooser(model: model) }
                 }
@@ -42,9 +47,12 @@ struct HistoryView: View {
                 roomChart
                 activityChart
                 outdoorChart
+                hoverDetails
+                insights
 
                 if let error = model.storageError { notice(error) }
                 if let error = model.weatherError { notice(error) }
+                if let exportError { notice(exportError) }
                 Text("History is collected while Duika is running. Sleep, disconnections and missing readings leave gaps. The target appears only when the heater is on in Auto mode.")
                     .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
         }
@@ -75,12 +83,18 @@ struct HistoryView: View {
                         .lineStyle(StrokeStyle(lineWidth: 1.5, dash: [5, 4]))
                         .symbol(.circle).symbolSize(7)
                 }
+                if let inspectedDate {
+                    RuleMark(x: .value("Selected time", inspectedDate))
+                        .foregroundStyle(.secondary).lineStyle(StrokeStyle(lineWidth: 1, dash: [3, 3]))
+                }
             }
             .chartXScale(domain: model.start...model.end, range: .plotDimension(padding: 0))
             .chartYScale(domain: .automatic(includesZero: false))
             .chartYAxis { temperatureAxis }
             .chartYAxisLabel(position: .leading) { Text("°C") }
             .chartLegend(.hidden)
+            .chartXSelection(value: $inspectedDate)
+            .chartOverlay { hoverOverlay($0) }
             .frame(height: 210)
             .overlay { if plots.room.isEmpty && plots.target.isEmpty { empty("No readings for this range yet") } }
         }
@@ -123,15 +137,23 @@ struct HistoryView: View {
                     Text(String(format: "%.1f °C", reading.temperature)).font(.caption).monospacedDigit()
                 }
             }
-            Chart(plots.outdoor) { point in
-                LineMark(x: .value("Time", point.date), y: .value("Outdoor", point.value),
-                         series: .value("Segment", point.segment))
-                    .foregroundStyle(.teal).symbol(.circle).symbolSize(10)
+            Chart {
+                ForEach(plots.outdoor) { point in
+                    LineMark(x: .value("Time", point.date), y: .value("Outdoor", point.value),
+                             series: .value("Segment", point.segment))
+                        .foregroundStyle(.teal).symbol(.circle).symbolSize(10)
+                }
+                if let inspectedDate {
+                    RuleMark(x: .value("Selected time", inspectedDate))
+                        .foregroundStyle(.secondary).lineStyle(StrokeStyle(lineWidth: 1, dash: [3, 3]))
+                }
             }
             .chartXScale(domain: model.start...model.end, range: .plotDimension(padding: 0))
             .chartYScale(domain: .automatic(includesZero: false))
             .chartYAxis { temperatureAxis }
             .chartYAxisLabel(position: .leading) { Text("°C") }
+            .chartXSelection(value: $inspectedDate)
+            .chartOverlay { hoverOverlay($0) }
             .frame(height: 100)
             .overlay { if plots.outdoor.isEmpty { empty(model.city == nil ? "Use Choose city above to find your city" : "Weather history starts after choosing a city") } }
             HStack(spacing: 4) {
@@ -166,6 +188,107 @@ struct HistoryView: View {
 
     private func notice(_ message: String) -> some View {
         Label(message, systemImage: "exclamationmark.triangle").font(.caption).foregroundStyle(.orange)
+    }
+
+    private func hoverOverlay(_ proxy: ChartProxy) -> some View {
+        GeometryReader { geometry in
+            Color.clear.contentShape(Rectangle()).onContinuousHover { phase in
+                switch phase {
+                case .active(let location):
+                    guard let frame = proxy.plotFrame else { return }
+                    let plot = geometry[frame]
+                    inspectedDate = plot.contains(location) ? proxy.value(atX: location.x - plot.minX, as: Date.self) : nil
+                case .ended: inspectedDate = nil
+                }
+            }
+        }
+    }
+
+    private var hoverDetails: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            if let inspectedDate {
+                if let reading = HistoryHover.room(model.room, at: inspectedDate) {
+                    HStack {
+                        Text("Near heater: \(temperature(reading.room))")
+                        Text("Auto target: \(temperature(reading.isOn && reading.mode == .auto ? reading.target : nil))")
+                        Text(reading.date, format: .dateTime.day().month().hour().minute().second()).foregroundStyle(.secondary)
+                    }
+                } else { Text("No nearby heater observation") }
+                if let reading = HistoryHover.outdoor(model.outdoor, at: inspectedDate) {
+                    HStack {
+                        Text("Outdoor: \(temperature(reading.temperature))")
+                        Text(reading.date, format: .dateTime.day().month().hour().minute()).foregroundStyle(.secondary)
+                    }
+                } else { Text("No nearby outdoor observation") }
+            } else {
+                Text("Hover over a temperature plot to inspect actual recorded readings.")
+                    .foregroundStyle(.secondary)
+            }
+        }.font(.caption).monospacedDigit().frame(height: 38, alignment: .leading)
+    }
+
+    private var insights: some View {
+        let summary = model.summary
+        return VStack(alignment: .leading, spacing: 12) {
+            Divider()
+            Text("Observed insights").font(.headline)
+            HStack(alignment: .top, spacing: 22) {
+                metric("Heating", duration(summary.heatingSeconds))
+                metric("Known state", duration(summary.observedSeconds))
+                metric("Room min / max", "\(temperature(summary.minimum)) / \(temperature(summary.maximum))")
+                metric("Warming rate", summary.warmingRate.map { String(format: "%+.1f °C/h", $0) } ?? "—")
+            }
+            Text("Known-state coverage: \(Int(min(1, summary.observedSeconds / max(1, model.end.timeIntervalSince(model.start))) * 100))%. Both interval endpoints must have known states; gaps are excluded. Warming uses continuous heating runs of at least 5 minutes; negative values mean cooling.")
+                .font(.caption2).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            Text("Compare days").font(.subheadline.bold())
+            Grid(alignment: .leading, horizontalSpacing: 28, verticalSpacing: 6) {
+                GridRow {
+                    Text("Day"); Text("Heating"); Text("Known state"); Text("Room min / max")
+                }.font(.caption).foregroundStyle(.secondary)
+                ForEach(summary.days) { day in
+                    GridRow {
+                        Text(day.date, format: .dateTime.weekday(.abbreviated).day().month())
+                        Text(duration(day.heatingSeconds))
+                        Text(duration(day.observedSeconds))
+                        Text("\(temperature(day.minimum)) / \(temperature(day.maximum))")
+                    }.font(.caption).monospacedDigit()
+                }
+            }
+        }
+    }
+
+    private func metric(_ label: String, _ value: String) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(label).font(.caption).foregroundStyle(.secondary)
+            Text(value).font(.callout.bold()).monospacedDigit()
+        }
+    }
+
+    private func temperature(_ value: Double?) -> String {
+        value.map { String(format: "%.1f °C", $0) } ?? "—"
+    }
+
+    private func duration(_ seconds: TimeInterval) -> String {
+        let minutes = Int(seconds / 60)
+        if minutes == 0 { return "\(Int(seconds))s" }
+        return minutes >= 60 ? "\(minutes / 60)h \(minutes % 60)m" : "\(minutes)m"
+    }
+
+    @MainActor private func exportCSV() {
+        let data = HistoryCSV.data(room: model.room, outdoor: model.outdoor)
+        let panel = NSSavePanel()
+        panel.title = "Export history CSV"
+        panel.allowedContentTypes = [.commaSeparatedText]
+        panel.nameFieldStringValue = "duika-history.csv"
+        panel.begin { response in
+            guard response == .OK, let url = panel.url else { return }
+            do {
+                try data.write(to: url, options: .atomic)
+                exportError = nil
+            } catch {
+                exportError = "Could not save the CSV file. Choose another location and try again."
+            }
+        }
     }
 }
 

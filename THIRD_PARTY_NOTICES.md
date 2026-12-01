@@ -29,8 +29,10 @@ SOFTWARE.
 Device field mappings were ported from the published protocol tables in
 [Philips Heater CoAP](https://github.com/mrverrall/philips-heater-coap/blob/main/DEVICE_MAPPING.md),
 including CX3120 oscillation (45), medium heat (67), current temperature in
-tenths of a degree, and target temperature in whole degrees. Auto+ and timer
-fields are outside this version's scope.
+tenths of a degree, target temperature in whole degrees, and native timer
+selection/remaining-minute fields. Timer codes also follow the published
+[upstream timer mappings](https://github.com/kongo09/philips-airpurifier-coap/blob/964ef214fc7de1aa6d98f9e392b7c404426f6ee5/custom_components/philips_airpurifier_coap/const.py).
+Auto+ remains outside this version's scope.
 
 Those mappings are also distributed under the MIT License above, with this
 additional copyright notice: Copyright (c) 2026 Verrall.

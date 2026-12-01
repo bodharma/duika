@@ -1,4 +1,4 @@
-# Duika for Linux and FreeBSD · 1.2.1
+# Duika for Linux and FreeBSD · 1.3.0
 
 **Last updated:** 2026-12-01
 
@@ -21,7 +21,7 @@ python3 -m venv --system-site-packages .venv
 . .venv/bin/activate
 python -m pip install --upgrade pip build
 python -m build --wheel
-python -m pip install dist/duika-1.2.1-py3-none-any.whl
+python -m pip install dist/duika-1.3.0-py3-none-any.whl
 duika
 ```
 
@@ -46,7 +46,7 @@ python3.12 -m venv --system-site-packages .venv
 . .venv/bin/activate
 python -m pip install --upgrade pip build
 python -m build --wheel
-python -m pip install dist/duika-1.2.1-py3-none-any.whl
+python -m pip install dist/duika-1.3.0-py3-none-any.whl
 duika
 ```
 
@@ -54,7 +54,7 @@ The same Python source serves Linux and FreeBSD; FreeBSD interface discovery rea
 
 ## Updating an existing installation
 
-Choose **Quit** from Duika's tray menu or controls window. From the existing checkout, run `git pull --ff-only`, then repeat your platform's wheel build/install commands above in the same virtualenv and launch `duika` again. The install commands target version 1.2.1. Reinstalling the wheel preserves the settings and history stored outside the source checkout and virtualenv; keep the local data files listed below.
+Choose **Quit** from Duika's tray menu or controls window. From the existing checkout, run `git pull --ff-only`, then repeat your platform's wheel build/install commands above in the same virtualenv and launch `duika` again. The install commands target version 1.3.0. Reinstalling the wheel preserves the settings and history stored outside the source checkout and virtualenv; keep the local data files listed below.
 
 ## Desktop launcher and tray requirements
 
@@ -125,6 +125,29 @@ Outdoor temperature is an [Open-Meteo model estimate](https://open-meteo.com/en/
 
 The database is `$XDG_DATA_HOME/duika/history.sqlite3` (default `~/.local/share/duika/history.sqlite3`), created with mode 0600 inside a private directory. Room rows are keyed by stable device ID and timestamp; outdoor rows by city ID and observation timestamp. Exact duplicate keys update the same observation. The selected city's name, region, country and coordinates stay in that local database. Indexed range queries are inclusive and sorted. Data is never automatically deleted; quitting stops collection, and old observations remain available on the next launch.
 
-For a synthetic chart image during the offline GTK smoke check, set `DUIKA_SELF_CHECK_IMAGE=/tmp/duika-history.png` before `duika --self-check`. This optional test artifact contains only synthetic data; it is not a screenshot of the user's heater or location. Real desktop tray placement, physical temperature accuracy and live provider/LAN availability remain separate runtime checks. Schedules, CSV export, energy estimates and a 24/7 collector are outside this version.
+For a synthetic chart image during the offline GTK smoke check, set `DUIKA_SELF_CHECK_IMAGE=/tmp/duika-history.png` before `duika --self-check`. This optional test artifact contains only synthetic data; it is not a screenshot of the user's heater or location. Real desktop tray placement, physical temperature accuracy and live provider/LAN availability remain separate runtime checks. Schedules, energy estimates and a 24/7 collector are outside this version.
 
 See the [main guide](../README.md), [application design](../docs/design.md), [history design](../docs/history-design.md) and [verification details](../docs/verification.md).
+
+
+## Native off timer
+
+The controls window offers **Off timer → Off / 1–12 hours → Apply**. Nothing is sent when opening the window, changing the selection or refreshing. The device-reported remaining minutes and the last observation time are shown; Duika does not invent a local countdown. An existing code-1 timer is recognized and displayed using the reported minutes rather than an assumed duration.
+
+Changes require a fresh matching CX3120 identity, power on and both timer fields. A timer set while the heater is off can arm delayed power-on, so the controls remain read-only while off or unsupported. A running timer with one minute or less remaining also stays read-only. Canceling an already-clear 0/0 timer only reads the device. Another controller can still change power between a read and a write; an unexpected power change is reported as uncertain, with no speculative cleanup or automatic retry. Timeouts, interrupted confirmation and unknown acknowledgements after a timer write also remain uncertain; aioairctrl's false result does not prove that the heater rejected the write.
+
+The command sends only `D03110`: 0 cancels; codes 2–13 request 1–12 hours. A setting succeeds only after the device reports the requested code, a remaining value within one minute of the requested duration and power still on. Cancel requires 0/0 and preserved power. Physical verification covers a one-hour timer and cancellation with the other controls unchanged; the other durations are covered by synthetic protocol tests and have not each been physically tested. No build or self-check controls a real heater.
+
+Timer uncertainty warnings are scoped to each heater's stable device ID and survive successful polls, identity switching, reconnection and restart. A warning clears only for its originating heater after a verified timer 0 / remaining 0 reading or a successful explicit timer action on that heater. Switching to a different heater with a clear timer does not clear the first heater's warning; multiple pending origins are retained independently. A separate private `$XDG_CONFIG_HOME/duika/timer-warning.json` preference (default `~/.config/duika/timer-warning.json`) stores a private map of device IDs to boolean warning flags and uses mode 0600; IDs are not logged or exported, and the history schema is unchanged. The earlier single-boolean preference is associated with the saved heater identity before switching devices. If saving that preference fails, the warning remains in memory and the app explains that it may not survive restart, while controls continue. A later observation retries the preference save.
+
+## History insights and CSV
+
+Move over either chart to see the closest actual room observation within 45 seconds and outdoor observation within 675 seconds. Their actual local timestamps are shown separately; missing readings stay blank. No interpolated temperature is presented as an observation.
+
+The selected-range summary shows measured room minimum/maximum, observed heating time, known-state coverage and net warming rate. The daily table uses local calendar dates, splits intervals at midnight including daylight-saving changes, and includes partial days. Daily coverage refers to the part of the day inside the selected range. Only adjacent samples no more than 90 seconds apart count, and both endpoints must have a known power/activity state. Power off counts as known without a heating status; power on requires a recognized heating, idle or fan status. Missing temperature does not erase a known heating interval. Long gaps, unknown states and time after the final observation contribute no duration.
+
+Net warming is the signed temperature change divided by time, weighted across continuous observed heating runs of at least five minutes. Both actual temperature endpoints must be inside the range; partial edge intervals contribute clipped heating/coverage time but no invented temperature delta. Missing temperatures, unknown states and gaps break runs. A negative value means the measured temperature fell during those intervals. These are observed intervals, not a prediction or a full-day energy measurement.
+
+Click **Export CSV…** and choose a file in the native save dialog. The app snapshots the currently displayed range and selected heater/city when clicked, so collection or range changes during the save dialog do not change that export. Saving is atomic; a save error is visible and heater controls/collection continue.
+
+The UTF-8 CSV contains nine columns: `timestamp_utc,source,room_c,target_c,active_target_c,outdoor_c,power_on,mode,heating_status`. UTC ISO 8601 timestamps include milliseconds; rows use CRLF and chronological order, with heater rows before weather rows at equal timestamps. Raw targets remain available, while `active_target_c` is filled only with power on in Auto mode. Missing values are empty; rows are not resampled or gap-filled. There are no device/city IDs, names, addresses or coordinates. No settings/history migration or automatic deletion is performed.

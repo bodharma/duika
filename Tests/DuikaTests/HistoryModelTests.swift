@@ -81,6 +81,40 @@ import XCTest
         XCTAssertEqual(try TemperatureHistory(url: url).room(deviceID: "sample-unit", since: .distantPast, until: .distantFuture).count, 1)
     }
 
+    func testDerivedHistoryRefreshesForRangeCityAndReadFailure() throws {
+        let (defaults, url) = try context()
+        let model = HistoryModel(defaults: defaults, url: url)
+        let now = Date()
+        for seconds in [-120.0, -60.0, 0.0] {
+            model.record(try snapshot(), at: now.addingTimeInterval(seconds))
+        }
+        let store = try TemperatureHistory(url: url)
+        try store.record(RoomReading(date: now.addingTimeInterval(-14_400), deviceID: "sample-unit",
+            room: 10, target: 22, heating: 65, mode: .auto, isOn: true))
+        try store.record(OutdoorReading(date: now, cityID: 101, temperature: -5))
+        try store.record(OutdoorReading(date: now, cityID: 202, temperature: 10))
+        model.chooseCity(try city(101))
+        model.reload(now: now)
+        XCTAssertEqual(model.plots.room.count, 3)
+        XCTAssertEqual(model.summary.heatingSeconds, 120, accuracy: 0.001)
+        XCTAssertEqual(model.summary.minimum, 20)
+        XCTAssertEqual(model.plots.outdoor.map(\.value), [-5])
+
+        model.range = .twelveHours
+        model.reload(now: now)
+        XCTAssertEqual(model.plots.room.count, 4)
+        XCTAssertEqual(model.summary.minimum, 10)
+        model.chooseCity(try city(202))
+        XCTAssertEqual(model.plots.outdoor.map(\.value), [10])
+
+        try FileManager.default.removeItem(at: url)
+        model.reload(now: now)
+        XCTAssertNotNil(model.storageError)
+        XCTAssertTrue(model.plots.room.isEmpty)
+        XCTAssertTrue(model.plots.outdoor.isEmpty)
+        XCTAssertEqual(model.summary.observedSeconds, 0)
+    }
+
     func testMissingRoomTransitionsRecordImmediatelyAndSplitThePlot() throws {
         let (defaults, url) = try context()
         let model = HistoryModel(defaults: defaults, url: url)

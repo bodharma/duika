@@ -8,6 +8,7 @@ public enum HeaterError: LocalizedError {
     case network(String)
     case rejected
     case unconfirmed
+    case timerUncertain(String)
 
     public var errorDescription: String? {
         switch self {
@@ -16,6 +17,7 @@ public enum HeaterError: LocalizedError {
         case .network(let reason): "Network error: \(reason)"
         case .rejected: "The heater rejected the command."
         case .unconfirmed: "The heater did not confirm the change. Refresh its status before trying again."
+        case .timerUncertain(let reason): reason
         }
     }
 }

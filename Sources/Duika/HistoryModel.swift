@@ -7,6 +7,8 @@ import Observation
     private(set) var city: WeatherCity?
     private(set) var room = [RoomReading]()
     private(set) var outdoor = [OutdoorReading]()
+    private(set) var plots = HistoryPlot(room: [], outdoor: [])
+    private(set) var summary = HistorySummary(room: [], since: .distantPast, until: .distantPast)
     private(set) var storageError: String?
     private(set) var weatherError: String?
     private(set) var weatherBusy = false
@@ -61,6 +63,10 @@ import Observation
 
     func reload(now: Date = Date()) {
         end = now
+        defer {
+            plots = HistoryPlot(room: room, outdoor: outdoor)
+            summary = HistorySummary(room: room, since: start, until: end)
+        }
         guard let store else { return }
         do {
             let room = try deviceID.map { try store.room(deviceID: $0, since: start, until: end) } ?? []

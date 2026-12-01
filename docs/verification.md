@@ -1,9 +1,47 @@
 # Verification — 2026-12-01
 
-Current release: **1.2.1**. See the [user and build guide](../README.md),
+Current release: **1.3.0**. See the [user and build guide](../README.md),
 [Unix installation guide](../unix/README.md) and [current design](design.md).
 Results below distinguish automated tests, installed-app observations and
 manual checks that have not been performed.
+
+## Version 1.3.0: native off timer and history insights
+
+The signed macOS release build and 79 Swift tests passed. The Unix source wheel
+built and installed with 88 passing Python tests. CI checks this same source
+on macOS, Linux and FreeBSD; its results are linked from the feature PR.
+
+The native timer accepts guarded 1–12 hour requests and cancellation, with
+reported remaining minutes and readback confirmation. Tests cover fresh
+off/unsupported/near-expiry rejection, no-op clear, no replay, unknown replies,
+timeouts and power-change uncertainty. Uncertain results remain visible through
+polling and restart until resolved; Unix flags are scoped to their originating
+heater. Pending timer selections survive ordinary refreshes.
+
+On the physical CX3120, an inactive timer was set to one hour and reported
+code 2 with 60 minutes remaining. Cancellation then reported code 0 and zero
+remaining minutes. Power, mode, target and oscillation matched the initial
+state afterward. No power-on, mode, target or oscillation command was sent.
+
+History tests cover both-known-endpoint duration rules, gaps and range clipping,
+negative/short warming runs, whole actual temperature endpoints, local-day
+splits including 23/25-hour DST days, hover tolerances and raw UTC CSV ordering,
+missing values, active targets and exclusion of identifiers. Derived chart and
+summary data is cached on reload rather than recomputed on mouse movement.
+Native chart content was rendered and inspected with the new insights.
+
+Ubuntu's installed wheel passed actual GTK/Cairo checks for timer guards,
+draft preservation, warnings, hover, daily rows, all ranges and a native chooser
+writing a real synthetic CSV file. The save snapshot remains fixed when the
+display range changes; save errors leave collection available. The existing
+platform workflow also checks the installed Unix wheel on FreeBSD 15.1.
+
+The physical one-hour expiry, timer clearing after manual power-off,
+cross-controller atomicity and native macOS save-dialog interaction were not
+verified. Another controller can change power between a timer pre-read and
+write; the UI explains this limit and reports uncertainty rather than sending
+speculative cleanup or power commands. Other physical control writes and real
+desktop-panel placement remain outside these checks.
 
 ## Version 1.2.1: English interface
 

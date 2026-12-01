@@ -1,15 +1,21 @@
 """Headless smoke test using the actual GTK controls and synthetic state only."""
 
+import csv
+import io
 import os
 import tempfile
 import time
 from dataclasses import replace
+from datetime import datetime
 from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import patch
 
-from gi.repository import GLib
+from gi.repository import GLib, Gtk
 
+from .analysis import csv_data
 from .app import App
-from .core import Snapshot, command_values
+from .core import HeaterError, Snapshot, command_values
 from .history import RANGES, History, HistoryStore
 from .weather import City, Observation
 
@@ -17,13 +23,30 @@ from .weather import City, Observation
 class SyntheticController:
     def __init__(self):
         self.state = Snapshot(
-            "synthetic-heater", "CX3120/00", False, 0, 20, 21.5, False, -16
+            "synthetic-heater",
+            "CX3120/00",
+            False,
+            0,
+            20,
+            21.5,
+            False,
+            -16,
+            timer=0,
+            remaining=0,
         )
         self.device_id = self.state.device_id
         self.devices = [("192.0.2.10", self.state)]
         self.commands = []
+        self.timer_uncertain = False
+        self.timer_warning_save_failed = False
 
     async def refresh(self, search=False):
+        if (
+            self.state is not None
+            and self.state.timer == 0
+            and self.state.remaining == 0
+        ):
+            self.timer_uncertain = False
         return self.state
 
     async def select(self, device_id):
@@ -32,6 +55,25 @@ class SyntheticController:
 
     async def command(self, key, value):
         command_values(key, value)
+        if key == "D03110":
+            if (
+                not self.state.power
+                or self.state.timer is None
+                or self.state.remaining is None
+            ):
+                raise HeaterError(
+                    "Off timer requires power on and known timer readings."
+                )
+            if value == 0 and self.state.timer == 0 and self.state.remaining == 0:
+                return self.state
+            if self.state.timer != 0 and self.state.remaining <= 1:
+                raise HeaterError("Timer is near expiry.")
+            self.timer_uncertain = False
+            self.commands.append((key, value))
+            self.state = replace(
+                self.state, timer=value, remaining=0 if value == 0 else (value - 1) * 60
+            )
+            return self.state
         self.commands.append((key, value))
         field = {
             "D03102": "power",
@@ -84,6 +126,133 @@ def wait_until(predicate, message):
     assert predicate(), message
     while context.pending():
         context.iteration(False)
+
+
+def check_timer(app):
+    controller = app.controller
+    initial = controller.state
+    before = list(controller.commands)
+    controller.state = replace(initial, timer=2, remaining=60)
+    controller.timer_uncertain = True
+    app.render()
+    assert (
+        app.timer_warning.get_visible() and "uncertain" in app.timer_warning.get_text()
+    )
+    app.refresh()
+    settle(app)
+    assert app.timer_warning.get_visible(), (
+        "A normal poll must retain timer uncertainty"
+    )
+    controller.state = initial
+    app.refresh()
+    settle(app)
+    assert not app.timer_warning.get_visible(), (
+        "A verified 0/0 reading clears timer uncertainty"
+    )
+    controller.state = replace(initial, power=False, timer=2, remaining=60)
+    app.render()
+    assert not app.off_timer.get_sensitive() and not app.apply_timer.get_sensitive()
+    assert "60 min remaining" in app.timer_status.get_text()
+    assert "delayed power-on" in app.timer_status.get_text()
+    app.apply_timer.clicked()
+    assert controller.commands == before
+    controller.state = replace(initial, timer=None, remaining=None)
+    app.render()
+    assert not app.off_timer.get_sensitive() and not app.apply_timer.get_sensitive()
+    controller.state = replace(initial, timer=1, remaining=17)
+    app.render()
+    assert "17 min remaining" in app.timer_status.get_text()
+    assert "30 minutes" not in app.timer_status.get_text()
+    controller.state = replace(initial, timer=2, remaining=1)
+    app.render()
+    assert not app.off_timer.get_sensitive() and not app.apply_timer.get_sensitive()
+    app.apply_timer.clicked()
+    assert controller.commands == before
+    controller.state = initial
+    app.render()
+    app.off_timer.set_active_id("2")
+    assert controller.commands == before, "Selecting a timer must not send it"
+    app.refresh()
+    settle(app)
+    assert app.off_timer.get_active_id() == "2", (
+        "A poll must preserve the pending one-hour selection"
+    )
+    assert controller.commands == before
+    controller.timer_uncertain = True
+    app.render()
+    app.apply_timer.clicked()
+    settle(app)
+    assert not app.timer_warning.get_visible(), (
+        "A confirmed explicit timer action clears uncertainty"
+    )
+    assert (
+        controller.state.timer,
+        controller.state.remaining,
+        controller.state.power,
+    ) == (2, 60, True)
+    assert "observed" in app.timer_status.get_text()
+    app.off_timer.set_active_id("0")
+    app.apply_timer.clicked()
+    settle(app)
+    assert (
+        controller.state.timer,
+        controller.state.remaining,
+        controller.state.power,
+    ) == (0, 0, True)
+    assert controller.commands[len(before) :] == [("D03110", 2), ("D03110", 0)]
+    app.apply_timer.clicked()
+    settle(app)
+    assert len(controller.commands) == len(before) + 2, (
+        "Canceling a clear timer must not write"
+    )
+
+
+def check_export(window, app, at):
+    expected = csv_data(tuple(window.room), tuple(window.outdoor))
+    original_new = Gtk.FileChooserNative.new
+    with tempfile.TemporaryDirectory() as directory:
+
+        def create_dialog(*arguments):
+            dialog = original_new(*arguments)
+            dialog.set_current_folder(directory)
+
+            def accept():
+                # The data must remain the click-time snapshot while collection/range changes.
+                at[0] += 1
+                window.ranges.set_active_id("12")
+                dialog.emit("response", Gtk.ResponseType.ACCEPT)
+                return False
+
+            GLib.timeout_add(100, accept)
+            return dialog
+
+        with patch(
+            "duika.history_window.Gtk.FileChooserNative.new", side_effect=create_dialog
+        ):
+            window.export_button.clicked()
+        exported = Path(directory) / "duika-history.csv"
+        assert exported.read_bytes() == expected, (
+            "Export must snapshot displayed sources/range at click"
+        )
+        rows = list(csv.reader(io.StringIO(exported.read_text())))
+        assert all(len(row) == 9 for row in rows)
+        assert "CSV saved" in window.export_status.get_text()
+        path = exported
+        before = path.read_bytes()
+        with (
+            patch(
+                "duika.history_window.Gtk.FileChooserNative.new",
+                side_effect=create_dialog,
+            ),
+            patch(
+                "duika.history_window.write_csv",
+                side_effect=OSError("synthetic save failure"),
+            ),
+        ):
+            window.export_button.clicked()
+        assert "Could not save" in window.export_status.get_text()
+        assert app.power.get_sensitive() and path.read_bytes() == before
+    window.ranges.set_active_id("3")
 
 
 def check_history(app, at, provider, image_path=None):
@@ -142,6 +311,10 @@ def check_history(app, at, provider, image_path=None):
         )
         window.draw(window.canvas, cairo.Context(surface))
         assert window.room
+        assert (
+            len(window.daily_rows) >= 1
+            and "Known coverage" in window.summary.get_text()
+        )
     window.ranges.set_active_id("3")
     window.query.set_text("Synthetic Place")
     window.query.emit("activate")
@@ -164,6 +337,23 @@ def check_history(app, at, provider, image_path=None):
     assert app.history.store.selected_city() == provider.cities[1]
     assert window.outdoor and all(value < 0 for _at, value in window.outdoor)
     assert "Open-Meteo" in window.status.get_text()
+    assert window.duration_text(30) == "30s" and window.duration_text(3900) == "1h 5m"
+    sample = next(row for row in window.room if row.temperature is None)
+    pointer_x = 62 + (sample.timestamp - window.start) / (window.end - window.start) * (
+        window.canvas.get_allocated_width() - 82
+    )
+    window.hover(window.canvas, SimpleNamespace(x=pointer_x))
+    observed = (
+        datetime.fromtimestamp(sample.timestamp)
+        .astimezone()
+        .isoformat(sep=" ", timespec="milliseconds")
+    )
+    assert f"Room {observed}: —" in window.hover_label.get_text(), (
+        "Hover must retain the nearest missing observation"
+    )
+    assert "Outdoors" in window.hover_label.get_text()
+    check_export(window, app, at)
+    now = at[0]
     surface = cairo.ImageSurface(
         cairo.FORMAT_ARGB32,
         max(580, window.canvas.get_allocated_width()),
@@ -250,6 +440,7 @@ def run():
             settle(app)
             assert app.target.get_visible() and not app.unknown_target.get_visible()
             assert app.target.get_value_as_int() == 23
+            check_timer(app)
             check_history(
                 app,
                 at,
@@ -269,5 +460,5 @@ def run():
             assert not app.worker.thread.is_alive()
             temporary.cleanup()
     print(
-        "GTK smoke passed: indicator selection, X11 fallback, all controls, history/Cairo, five ranges, city isolation, closed-window collection, offline safety; no network."
+        "GTK smoke passed: indicator selection, X11 fallback, all controls, timer guards/apply/cancel, history hover/insights/CSV/Cairo, five ranges, city isolation, closed-window collection, offline safety; no network."
     )

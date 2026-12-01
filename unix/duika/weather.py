@@ -91,7 +91,7 @@ def https_json(host, path, parameters):
         connection.request(
             "GET",
             path + "?" + urlencode(parameters),
-            headers={"Accept": "application/json", "User-Agent": "Duika/1.2.1"},
+            headers={"Accept": "application/json", "User-Agent": "Duika/1.3.0"},
         )
         response = connection.getresponse()
         if (

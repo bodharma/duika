@@ -11,6 +11,10 @@ private nonisolated func readHeater(_ client: HeaterClient) async throws -> Heat
     try await client.read()
 }
 
+private nonisolated func writeHeater(_ client: HeaterClient, _ command: HeaterCommand) async throws -> HeaterSnapshot {
+    try await client.set(command)
+}
+
 @main
 struct DuikaEntry {
     @MainActor static func main() {
@@ -79,24 +83,31 @@ final class HeaterModel {
     private(set) var online = false
     private(set) var busy = false
     private(set) var error: String?
+    private(set) var timerWarning: String?
     private(set) var updatedAt: Date?
     var editingConnection = false
     @ObservationIgnored private var client: HeaterClient?
     @ObservationIgnored private let defaults: UserDefaults
     @ObservationIgnored private let finder: @Sendable () async throws -> [DiscoveredHeater]
     @ObservationIgnored private let reader: @Sendable (HeaterClient) async throws -> HeaterSnapshot
+    @ObservationIgnored private let writer: @Sendable (HeaterClient, HeaterCommand) async throws -> HeaterSnapshot
     @ObservationIgnored private let onReading: @MainActor (HeaterSnapshot, Date) -> Void
     @ObservationIgnored private var pollingTask: Task<Void, Never>?
 
     init(defaults: UserDefaults = .standard,
          finder: @escaping @Sendable () async throws -> [DiscoveredHeater] = { try await HeaterDiscovery.find() },
          reader: @escaping @Sendable (HeaterClient) async throws -> HeaterSnapshot = readHeater,
+         writer: @escaping @Sendable (HeaterClient, HeaterCommand) async throws -> HeaterSnapshot = writeHeater,
          onReading: @escaping @MainActor (HeaterSnapshot, Date) -> Void = { _, _ in }) {
         self.defaults = defaults
         self.finder = finder
         self.reader = reader
+        self.writer = writer
         self.onReading = onReading
         host = defaults.string(forKey: "heaterHost") ?? ""
+        if defaults.bool(forKey: "timerUncertain") {
+            timerWarning = "The previous timer request is uncertain. Check the device timer in Philips Air+; it may still be active."
+        }
     }
 
     func start() {
@@ -174,7 +185,14 @@ final class HeaterModel {
         busy = true
         defer { busy = false }
         error = nil
-        do { accept(try await client.set(command)) }
+        do {
+            accept(try await writer(client, command))
+            if case .timer = command { clearTimerWarning() }
+        } catch HeaterError.timerUncertain(let reason) {
+            online = false
+            timerWarning = reason
+            defaults.set(true, forKey: "timerUncertain")
+        }
         catch { online = false; self.error = error.localizedDescription }
     }
 
@@ -184,7 +202,13 @@ final class HeaterModel {
         online = true
         updatedAt = date
         error = nil
+        if state.timer == 0, state.timerRemainingMinutes == 0, timerWarning != nil { clearTimerWarning() }
         onReading(state, date)
+    }
+
+    private func clearTimerWarning() {
+        timerWarning = nil
+        defaults.removeObject(forKey: "timerUncertain")
     }
 
     private func search() async throws {
@@ -216,6 +240,7 @@ struct HeaterPanel: View {
     @Bindable var model: HeaterModel
     @State private var manualAddress = false
     @Environment(\.openWindow) private var openWindow
+    @State private var timerHours = 1
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
@@ -297,8 +322,48 @@ struct HeaterPanel: View {
                     .disabled(state.oscillating == nil)
                     .toggleStyle(.switch)
                 }.disabled(!model.online || model.busy || !state.isOn)
+                Divider()
+                VStack(alignment: .leading, spacing: 8) {
+                    HStack {
+                        Text("Off timer")
+                        Spacer()
+                        Picker("Turn off after", selection: $timerHours) {
+                            ForEach(1...12, id: \.self) { hours in
+                                Text(hours == 1 ? "1 hour" : "\(hours) hours").tag(hours)
+                            }
+                        }.labelsHidden().frame(width: 100)
+                        Button("Set") { Task { await model.send(.timer(hours: timerHours)) } }
+                    }
+                    HStack {
+                        if let timer = state.timer, let remaining = state.timerRemainingMinutes,
+                           timer != 0 || remaining == 0 {
+                            Text(timer == 0 ? "No timer set" : "\(remaining) min remaining · reported")
+                                .font(.caption).foregroundStyle(.secondary)
+                        } else {
+                            Text("Timer unavailable").font(.caption).foregroundStyle(.secondary)
+                        }
+                        Spacer()
+                        Button("Cancel") { Task { await model.send(.timer(hours: 0)) } }
+                            .disabled(state.timer == nil || state.timer == 0)
+                    }
+                    Text(!state.isOn
+                        ? "Turn the heater on to set an off timer. Device timers set while off can turn it on later."
+                        : state.timer != nil && state.timer != 0 && (state.timerRemainingMinutes ?? 0) <= 1
+                            ? "The timer is about to expire. Wait for the heater's next state before changing it."
+                            : "Keep the heater on while setting the timer. Other controllers can change its action.")
+                        .font(.caption2).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                }
+                .disabled(!model.online || model.busy || !state.isOn || state.timer == nil ||
+                          state.timerRemainingMinutes == nil ||
+                          (state.timer == 0 && state.timerRemainingMinutes != 0) ||
+                          (state.timer != 0 && (state.timerRemainingMinutes ?? 0) <= 1))
             }
 
+            if let warning = model.timerWarning {
+                Label(warning, systemImage: "exclamationmark.triangle.fill")
+                    .font(.callout).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true)
+                    .textSelection(.enabled)
+            }
             if let error = model.error {
                 Label(error, systemImage: "exclamationmark.triangle")
                     .font(.callout).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true)
