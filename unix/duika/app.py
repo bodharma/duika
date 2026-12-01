@@ -15,6 +15,8 @@ from gi.repository import GLib, Gtk  # noqa: E402
 from . import __version__  # noqa: E402
 from .controller import Controller  # noqa: E402
 from .core import MODES, HeaterError  # noqa: E402
+from .history import History  # noqa: E402
+from .history_window import HistoryWindow  # noqa: E402
 
 
 class Worker:
@@ -28,15 +30,16 @@ class Worker:
 
         def done(result):
             try:
-                result.result()
+                value = result.result()
                 error = None
             except Exception as failure:
+                value = None
                 error = (
                     str(failure)
                     if isinstance(failure, HeaterError)
                     else "Немає відповіді. Стан не підтверджено; пошук повториться."
                 )
-            GLib.idle_add(complete, error)
+            GLib.idle_add(complete, error, value)
 
         future.add_done_callback(done)
 
@@ -58,8 +61,10 @@ class Worker:
 
 
 class App:
-    def __init__(self, controller, *, status_icon=False, start=True):
+    def __init__(self, controller, *, history=None, status_icon=False, start=True):
         self.controller = controller
+        self.history = history if history is not None else History()
+        self.history_window = None
         self.worker = Worker()
         self.busy = False
         self.rendering = False
@@ -124,6 +129,9 @@ class App:
         self.search = Gtk.Button(label="Знайти / оновити")
         self.search.connect("clicked", lambda _: self.refresh(search=True))
         actions.pack_start(self.search, True, True, 0)
+        self.history_button = Gtk.Button(label="Історія")
+        self.history_button.connect("clicked", self.open_history)
+        actions.pack_start(self.history_button, False, False, 0)
         quit_button = Gtk.Button(label="Вийти")
         quit_button.connect("clicked", self.quit)
         actions.pack_start(quit_button, False, False, 0)
@@ -137,6 +145,7 @@ class App:
         self.menu.append(self.menu_summary)
         for label, callback in (
             ("Керування…", self.present),
+            ("Історія…", self.open_history),
             ("Знайти / оновити", lambda *_: self.refresh(search=True)),
             ("Вийти", self.quit),
         ):
@@ -170,6 +179,7 @@ class App:
         self.render()
         if start:
             self.refresh()
+            self.collect_weather()
             self.timer = GLib.timeout_add_seconds(15, self.poll)
 
     def present(self, *_):
@@ -199,11 +209,13 @@ class App:
         self.render()
         self.worker.submit(coroutine, self.complete)
 
-    def complete(self, error):
+    def complete(self, error, _result=None):
         if not self.closed:
             self.busy = False
             self.message.set_text(error or "Стан підтверджено приладом.")
+            self.history.record(self.controller.device_id, self.controller.state)
             self.render()
+            self.refresh_history()
         return False
 
     def refresh(self, search=False):
@@ -211,7 +223,28 @@ class App:
 
     def poll(self):
         self.refresh()
+        self.collect_weather()
         return not self.closed
+
+    def open_history(self, *_):
+        if self.history_window is None:
+            self.history_window = HistoryWindow(self)
+        self.history_window.present()
+
+    def refresh_history(self):
+        if self.history_window and self.history_window.window.get_visible():
+            self.history_window.refresh()
+
+    def collect_weather(self):
+        if self.closed:
+            return
+
+        def complete(_error, _result):
+            if not self.closed:
+                self.refresh_history()
+            return False
+
+        self.worker.submit(self.history.weather(), complete)
 
     def choose_device(self, widget):
         if not self.rendering and widget.get_active_id():
@@ -282,6 +315,8 @@ class App:
         if self.tray:
             self.tray.set_visible(False)
         self.window.destroy()
+        if self.history_window:
+            self.history_window.window.destroy()
         self.worker.stop()
         if Gtk.main_level():
             Gtk.main_quit()

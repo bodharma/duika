@@ -1,5 +1,33 @@
 # Verification — 2026-12-01
 
+## Version 1.2.0: temperature history
+
+- 50 Swift tests cover private SQLite persistence and UPSERT, device/city
+  isolation, inclusive time ranges, missing sensor transitions, sampling,
+  background collection without windows, city-change races, provider time and
+  weather validation, stepped targets, gaps, downsampling and actual activity.
+  Native Swift Charts content renders for all five ranges with synthetic data;
+  this render does not exercise AppKit-backed buttons or the window itself.
+- 54 Python tests cover the Unix implementation. The installed 1.2.0 wheel
+  passes actual GTK/Cairo checks under Ubuntu 24.04 Xvfb, including all five
+  ranges, city selection, missing readings and collection with windows hidden.
+  A synthetic Cairo graph was visually inspected for target steps, gaps and
+  distinct indoor/outdoor scales sharing a time axis.
+- Public example requests to Open-Meteo search/current endpoints returned the
+  expected schema, Celsius units and a fresh provider timestamp. No personal
+  location was selected during these checks. Offline tests cover HTTP failures,
+  response validation and late weather replies.
+- The signed 1.2.0 macOS bundle was installed locally and saved a fresh
+  read-only observation from the physical heater into the owner-only database
+  with both app windows closed. No heater control command was sent.
+
+The build workflow also runs the source build, unit tests and installed GTK
+smoke on FreeBSD 15.1 with the matching Python SQLite package. CI status is the
+authority for that job. Native Mac desktop interaction, physical writes and
+every Unix tray host remain outside these automated checks.
+
+## Version 1.1.0: connection and controls
+
 - Fourteen XCTest checks passed: automatic first connection, stale-address
   recovery, saved-identity selection and protection, independent aioairctrl encryption vector,
   corrupted envelopes, CoAP truncation/options, device-state parsing,
