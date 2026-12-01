@@ -68,7 +68,7 @@ def local_hosts():
         )
         interfaces = bsd_interfaces(result.stdout)
     else:
-        raise HeaterError("Ця версія підтримує Linux та FreeBSD.")
+        raise HeaterError("This version supports Linux and FreeBSD.")
     hosts = set()
     for interface in interfaces:
         # shortcut: probe at most one /24 per interface; add routed discovery when needed.
@@ -80,7 +80,7 @@ def local_hosts():
         if network.prefixlen <= 30:
             hosts.update(str(host) for host in network.hosts() if host != interface.ip)
     if not hosts:
-        raise HeaterError("Немає активної локальної IPv4 мережі для пошуку.")
+        raise HeaterError("No active local IPv4 network found for discovery.")
     return sorted(hosts)
 
 

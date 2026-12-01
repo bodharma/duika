@@ -5,11 +5,11 @@ import re
 from dataclasses import dataclass
 
 MODES = {
-    0: "Авто",
-    66: "Низький · 900 Вт",
-    67: "Середній · 1200 Вт",
-    65: "Високий · 2000 Вт",
-    -127: "Вентиляція",
+    0: "Auto",
+    66: "Low · 900 W",
+    67: "Medium · 1200 W",
+    65: "High · 2000 W",
+    -127: "Fan",
 }
 TIMEOUT = 6
 
@@ -40,7 +40,7 @@ class Snapshot:
     @classmethod
     def parse(cls, data):
         if not isinstance(data, dict):
-            raise HeaterError("Не вдалося прочитати стан приладу.")
+            raise HeaterError("Could not read the heater state.")
         model, device_id = data.get("D01S05"), data.get("DeviceId")
         if (
             not isinstance(model, str)
@@ -48,10 +48,10 @@ class Snapshot:
             or not isinstance(device_id, str)
             or not device_id.strip()
         ):
-            raise HeaterError("Не підтверджено модель CX3120 та ідентифікатор приладу.")
+            raise HeaterError("Could not verify the CX3120 model and device ID.")
         power = integer(data.get("D03102"))
         if power not in (0, 1):
-            raise HeaterError("Прилад не повідомив стан живлення.")
+            raise HeaterError("The heater did not report its power state.")
         mode = integer(data.get("D0310C"))
         target = integer(data.get("D0310E"))
         temperature = integer(data.get("D03224"))
@@ -72,14 +72,14 @@ class Snapshot:
     @property
     def activity(self):
         if not self.power:
-            return "Вимкнено"
+            return "Off"
         return {
-            65: "Нагріває",
-            66: "Нагріває",
-            67: "Нагріває",
-            -16: "Температуру досягнуто",
-            0: "Вентиляція",
-        }.get(self.heating, "Увімкнено")
+            65: "Heating",
+            66: "Heating",
+            67: "Heating",
+            -16: "Target reached",
+            0: "Fan",
+        }.get(self.heating, "On")
 
 
 def command_values(key, value):
@@ -90,7 +90,7 @@ def command_values(key, value):
         "D0320F": (0, 45),
     }
     if key not in allowed or type(value) is not int or value not in allowed[key]:
-        raise HeaterError("Неприпустима команда приладу.")
+        raise HeaterError("Invalid heater command.")
     return {key: value}
 
 
@@ -112,7 +112,7 @@ class HeaterClient:
         data, _ = await asyncio.wait_for(client.get_status(), TIMEOUT)
         state = Snapshot.parse(data)
         if self.device_id is not None and state.device_id != self.device_id:
-            raise HeaterError("За цією адресою інший прилад. Потрібен повторний пошук.")
+            raise HeaterError("A different heater is at this address. Search again.")
         self.device_id = state.device_id
         return state
 
@@ -126,18 +126,18 @@ class HeaterClient:
     async def command(self, key, value):
         values = command_values(key, value)
         if self.device_id is None:
-            raise HeaterError("Спочатку виберіть та підтвердіть прилад.")
+            raise HeaterError("Select and verify a heater first.")
         client = await self._open()
         try:
             before = await self._read(client)
             if key == "D0310E" and before.mode != 0:
-                raise HeaterError("Задана температура працює лише в режимі Авто.")
+                raise HeaterError("Target temperature is available only in Auto mode.")
             # Never replay a timed-out command or add a power-on to another setting.
             accepted = await asyncio.wait_for(
                 client.set_control_values(values, retry_count=0, resync=False), TIMEOUT
             )
             if accepted is not True:
-                raise HeaterError("Прилад відхилив команду.")
+                raise HeaterError("The heater rejected the command.")
             field = {
                 "D03102": "power",
                 "D0310C": "mode",
@@ -151,6 +151,8 @@ class HeaterClient:
                 after = await self._read(client)
                 if getattr(after, field) == expected:
                     return after
-            raise HeaterError("Команду надіслано, але прилад не підтвердив новий стан.")
+            raise HeaterError(
+                "Command sent, but the heater did not confirm the new state."
+            )
         finally:
             await asyncio.wait_for(client.shutdown(), TIMEOUT)

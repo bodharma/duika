@@ -30,7 +30,7 @@ struct DuikaEntry {
             } else if arguments == ["--discover"] {
                 let devices = try await HeaterDiscovery.find()
                 for device in devices { print("\(device.host)  \(device.state.model)  \(device.state.name)") }
-                if devices.isEmpty { throw HeaterError.invalid("CX3120 не знайдено. Перевірте живлення та домашню мережу.") }
+                if devices.isEmpty { throw HeaterError.invalid("No CX3120 found. Check its power and your home network.") }
             } else {
                 throw HeaterError.invalid("Usage: Duika [--status IPv4 | --discover]")
             }
@@ -64,7 +64,7 @@ struct DuikaApp: App {
             Image(systemName: model.online && model.snapshot?.isOn == true ? "heater.vertical.fill" : "heater.vertical")
         }
         .menuBarExtraStyle(.window)
-        Window("Історія температури", id: "history") {
+        Window("Temperature history", id: "history") {
             HistoryView(model: history)
         }
         .defaultSize(width: 840, height: 690)
@@ -193,10 +193,10 @@ final class HeaterModel {
         let savedID = defaults.string(forKey: "heaterDeviceID")
         let matches = devices.filter { savedID == nil || $0.state.deviceID == savedID }
         guard !matches.isEmpty else {
-            throw HeaterError.invalid("Дуйку поки не знайдено. Перевірте живлення та спільну домашню мережу — пошук можна повторити.")
+            throw HeaterError.invalid("Heater not found. Check its power and make sure it is on the same home network, then search again.")
         }
         guard matches.count == 1, let found = matches.first else {
-            throw HeaterError.invalid("Знайдено кілька CX3120. Уточніть прилад через адресу вручну.")
+            throw HeaterError.invalid("Several CX3120 heaters found. Select yours by entering its address manually.")
         }
         let candidate = HeaterClient(host: found.host, deviceID: found.state.deviceID)
         saveConnection(candidate, host: found.host, state: found.state)
@@ -222,30 +222,30 @@ struct HeaterPanel: View {
             HStack {
                 Image(systemName: "heater.vertical.fill").font(.title2).foregroundStyle(.orange)
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("Дуйка").font(.headline)
+                    Text("Duika").font(.headline)
                     Text(model.snapshot?.model ?? "Philips CX3120").font(.caption).foregroundStyle(.secondary)
                 }
                 Spacer()
-                Button("Історія") {
+                Button("History") {
                     openWindow(id: "history")
                     NSApplication.shared.activate(ignoringOtherApps: true)
                 }.buttonStyle(.borderless).font(.caption)
                 if model.busy { ProgressView().controlSize(.small) }
                 Circle().fill(model.online ? .green : .secondary).frame(width: 7, height: 7)
-                    .accessibilityLabel(model.online ? "Підключено" : "Немає зв’язку")
+                    .accessibilityLabel(model.online ? "Connected" : "Disconnected")
             }
 
             if model.snapshot == nil || model.editingConnection {
                 VStack(alignment: .leading, spacing: 10) {
-                    Text(model.busy ? "Шукаю дуйку в домашній мережі…" : "Дуйка знаходиться автоматично у спільній мережі з Mac.")
+                    Text(model.busy ? "Searching your home network…" : "Duika finds your heater automatically on the same network as this Mac.")
                         .font(.callout)
-                    Button("Знайти дуйку") { Task { await model.discover() } }
+                    Button("Find heater") { Task { await model.discover() } }
                         .buttonStyle(.borderedProminent)
-                    DisclosureGroup("Адреса вручну", isExpanded: $manualAddress) {
-                        TextField("IP-адреса дуйки", text: $model.host)
+                    DisclosureGroup("Manual address", isExpanded: $manualAddress) {
+                        TextField("Heater IP address", text: $model.host)
                             .textFieldStyle(.roundedBorder)
                             .onSubmit { Task { await model.connect() } }
-                        Button("Підключити") { Task { await model.connect() } }
+                        Button("Connect") { Task { await model.connect() } }
                     }
                     .onChange(of: manualAddress) { _, expanded in model.editingConnection = expanded }
                 }.disabled(model.busy)
@@ -254,7 +254,7 @@ struct HeaterPanel: View {
                     VStack(alignment: .leading, spacing: 4) {
                         Text(state.temperature.map { String(format: "%.1f °C", $0) } ?? "— °C")
                             .font(.system(size: 34, weight: .medium, design: .rounded)).monospacedDigit()
-                        Text(model.online ? state.activity : "Немає зв’язку · останній стан")
+                        Text(model.online ? state.activity : "Disconnected · last known state")
                             .font(.caption).foregroundStyle(.secondary)
                     }
                     Spacer()
@@ -265,33 +265,33 @@ struct HeaterPanel: View {
                     }
                     .buttonStyle(.bordered)
                     .tint(state.isOn ? .orange : .secondary)
-                    .help(state.isOn ? "Вимкнути" : "Увімкнути")
-                    .accessibilityLabel(state.isOn ? "Вимкнути дуйку" : "Увімкнути дуйку")
+                    .help(state.isOn ? "Turn off" : "Turn on")
+                    .accessibilityLabel(state.isOn ? "Turn heater off" : "Turn heater on")
                     .disabled(!model.online || model.busy)
                 }
                 Divider()
                 VStack(alignment: .leading, spacing: 14) {
-                    Picker("Режим", selection: Binding(get: { state.mode?.rawValue ?? Int.min }, set: { raw in
+                    Picker("Mode", selection: Binding(get: { state.mode?.rawValue ?? Int.min }, set: { raw in
                         if let mode = HeaterMode(rawValue: raw) { Task { await model.send(.mode(mode)) } }
                     })) {
-                        if state.mode == nil { Text("Невідомий").tag(Int.min) }
+                        if state.mode == nil { Text("Unknown").tag(Int.min) }
                         ForEach(HeaterMode.allCases) { Text($0.title).tag($0.rawValue) }
                     }
                     HStack {
                         VStack(alignment: .leading, spacing: 2) {
-                            Text("Задана температура")
-                            if state.mode != .auto { Text("Доступна в режимі Авто").font(.caption).foregroundStyle(.secondary) }
+                            Text("Target temperature")
+                            if state.mode != .auto { Text("Available in Auto mode").font(.caption).foregroundStyle(.secondary) }
                         }
                         Spacer()
                         Button { changeTemperature(-1, state: state) } label: { Image(systemName: "minus") }
-                            .accessibilityLabel("Зменшити задану температуру")
+                            .accessibilityLabel("Decrease target temperature")
                             .disabled(state.mode != .auto || state.target == nil || state.target == 1)
                         Text(state.target.map { "\($0)°" } ?? "—").monospacedDigit().frame(minWidth: 30)
                         Button { changeTemperature(1, state: state) } label: { Image(systemName: "plus") }
-                            .accessibilityLabel("Збільшити задану температуру")
+                            .accessibilityLabel("Increase target temperature")
                             .disabled(state.mode != .auto || state.target == nil || state.target == 37)
                     }
-                    Toggle("Поворот · 45°", isOn: Binding(get: { state.oscillating ?? false }, set: { enabled in
+                    Toggle("Oscillation · 45°", isOn: Binding(get: { state.oscillating ?? false }, set: { enabled in
                         Task { await model.send(.oscillation(enabled)) }
                     }))
                     .disabled(state.oscillating == nil)
@@ -307,13 +307,13 @@ struct HeaterPanel: View {
             Divider()
             HStack {
                 Button { Task { await model.refresh() } } label: { Image(systemName: "arrow.clockwise") }
-                    .help("Оновити стан").accessibilityLabel("Оновити стан").disabled(model.busy)
+                    .help("Refresh status").accessibilityLabel("Refresh status").disabled(model.busy)
                 if let date = model.updatedAt {
                     Text(date, style: .time).font(.caption).foregroundStyle(.secondary)
                 }
                 Spacer()
-                Button("Підключення") { model.editingConnection.toggle() }.disabled(model.busy)
-                Button("Вийти") { NSApplication.shared.terminate(nil) }
+                Button("Connection") { model.editingConnection.toggle() }.disabled(model.busy)
+                Button("Quit") { NSApplication.shared.terminate(nil) }
             }.buttonStyle(.borderless)
         }
         .padding(18)

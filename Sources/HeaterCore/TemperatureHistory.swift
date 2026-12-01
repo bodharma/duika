@@ -42,11 +42,11 @@ public enum HistoryRange: Int, CaseIterable, Identifiable, Sendable {
     public var seconds: TimeInterval { Double(rawValue) * 3600 }
     public var title: String {
         switch self {
-        case .threeHours: "3 години"
-        case .twelveHours: "12 годин"
-        case .day: "24 години"
-        case .threeDays: "3 дні"
-        case .week: "7 днів"
+        case .threeHours: "3 hours"
+        case .twelveHours: "12 hours"
+        case .day: "24 hours"
+        case .threeDays: "3 days"
+        case .week: "7 days"
         }
     }
 }
@@ -153,8 +153,8 @@ public struct TemperatureHistory: Sendable {
         }
     }
 
-    private static var unavailable: HeaterError { .invalid("Не вдалося відкрити або зберегти історію температури.") }
-    private static var invalidData: HeaterError { .invalid("Некоректні дані історії температури.") }
+    private static var unavailable: HeaterError { .invalid("Could not open or save temperature history.") }
+    private static var invalidData: HeaterError { .invalid("Invalid temperature history data.") }
 
     private static func validDevice(_ value: String) -> Bool {
         !value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !value.contains("\0")

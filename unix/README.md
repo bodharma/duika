@@ -1,6 +1,6 @@
-# Duika for Linux and FreeBSD · 1.2.0
+# Duika for Linux and FreeBSD · 1.2.1
 
-Native GTK 3 tray controls for the Philips CX3120: room temperature, explicit power on/off, Auto / 900 W / 1200 W / 2000 W / fan, Auto target temperature (1–37 °C), and 45° oscillation. The tray menu opens a compact controls window and a separate temperature History window. The interface uses Ukrainian labels, matching the macOS app.
+Native GTK 3 tray controls for the Philips CX3120: room temperature, explicit power on/off, Auto / 900 W / 1200 W / 2000 W / fan, Auto target temperature (1–37 °C), and 45° oscillation. The tray menu opens a compact controls window and a separate temperature History window. The application UI is English.
 
 Duika finds heaters automatically on startup and retries every 15 seconds after loss of connection. It remembers the selected device's stable identity, checks that identity and the CX3120 model before every command, and confirms each command by reading the device back. Changing mode or temperature never adds a power-on command. If several heaters are found, select the intended device in the window; a missing saved device is never replaced automatically with another heater.
 
@@ -19,7 +19,7 @@ python3 -m venv --system-site-packages .venv
 . .venv/bin/activate
 python -m pip install --upgrade pip build
 python -m build --wheel
-python -m pip install dist/duika-1.2.0-py3-none-any.whl
+python -m pip install dist/duika-1.2.1-py3-none-any.whl
 duika
 ```
 
@@ -44,7 +44,7 @@ python3.12 -m venv --system-site-packages .venv
 . .venv/bin/activate
 python -m pip install --upgrade pip build
 python -m build --wheel
-python -m pip install dist/duika-1.2.0-py3-none-any.whl
+python -m pip install dist/duika-1.2.1-py3-none-any.whl
 duika
 ```
 
@@ -102,7 +102,7 @@ No real heater write test is part of the build or self-check. Successful synthet
 
 ## Temperature history and optional outdoor weather
 
-Open **Історія…** from the tray or **Історія** in the controls window. The separate window defaults to 3 hours; choose 3/12/24 hours, 3 days or a week. The blue room line measures near the heater; the orange stepped line appears only for an active Auto target (power on, Auto mode, known target). The smaller green outdoor plot has its own labelled Celsius scale and shares the time axis. The coloured strip shows reported heating, idle, fan, off or unknown activity; power-on alone never means heating.
+Open **History…** from the tray or **History** in the controls window. The separate window defaults to 3 hours; choose 3/12/24 hours, 3 days or a week. The blue room line measures near the heater; the orange stepped line appears only for an active Auto target (power on, Auto mode, known target). The smaller green outdoor plot has its own labelled Celsius scale and shares the time axis. The coloured strip shows reported heating, idle, fan, off or unknown activity; power-on alone never means heating.
 
 The running app records fresh room/status snapshots about once a minute and immediately when power, mode, target or reported heating state changes. Collection continues with both windows hidden. It records no past room data at first launch and never carries an old reading forward as a new measurement. Missing readings and disconnected periods break the line; sleep/long gaps also break room lines after 90 seconds and outdoor lines after 22.5 minutes. Lines stop at their last observation. No background service or login autostart is installed.
 

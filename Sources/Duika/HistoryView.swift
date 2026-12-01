@@ -25,15 +25,15 @@ struct HistoryView: View {
         VStack(alignment: .leading, spacing: 18) {
                 HStack {
                     VStack(alignment: .leading, spacing: 4) {
-                        Text("Історія температури").font(.title2.bold())
-                        Text("Вимірювання біля дуйки · дані зберігаються на цьому комп’ютері")
+                        Text("Temperature history").font(.title2.bold())
+                        Text("Measured near the heater · stored on this computer")
                             .font(.caption).foregroundStyle(.secondary)
                     }
                     Spacer()
-                    Button(model.city?.name ?? "Вибрати місто", systemImage: "location") { choosingCity = true }
+                    Button(model.city?.name ?? "Choose city", systemImage: "location") { choosingCity = true }
                         .popover(isPresented: $choosingCity) { CityChooser(model: model) }
                 }
-                Picker("Період", selection: $model.range) {
+                Picker("Range", selection: $model.range) {
                     ForEach(HistoryRange.allCases) { Text($0.title).tag($0) }
                 }
                 .pickerStyle(.segmented)
@@ -45,7 +45,7 @@ struct HistoryView: View {
 
                 if let error = model.storageError { notice(error) }
                 if let error = model.weatherError { notice(error) }
-                Text("Історія накопичується, поки Duika працює. Сон, відсутність зв’язку та пропущені дані залишають розриви. Ціль показується лише в увімкненому режимі Авто.")
+                Text("History is collected while Duika is running. Sleep, disconnections and missing readings leave gaps. The target appears only when the heater is on in Auto mode.")
                     .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
         }
         .padding(24)
@@ -54,8 +54,8 @@ struct HistoryView: View {
     private var roomChart: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 18) {
-                Label("Біля дуйки", systemImage: "circle.fill").foregroundStyle(.blue)
-                Label("Ціль · Авто", systemImage: "line.diagonal").foregroundStyle(.orange)
+                Label("Near heater", systemImage: "circle.fill").foregroundStyle(.blue)
+                Label("Target · Auto", systemImage: "line.diagonal").foregroundStyle(.orange)
                 Spacer()
                 if let reading = model.room.last, let temperature = reading.room {
                     Text(String(format: "%.1f °C", temperature)).monospacedDigit()
@@ -64,13 +64,13 @@ struct HistoryView: View {
             }.font(.caption)
             Chart {
                 ForEach(plots.room) { point in
-                    LineMark(x: .value("Час", point.date), y: .value("Біля дуйки", point.value),
-                             series: .value("Відрізок", "room-\(point.segment)"))
+                    LineMark(x: .value("Time", point.date), y: .value("Near heater", point.value),
+                             series: .value("Segment", "room-\(point.segment)"))
                         .foregroundStyle(.blue).symbol(.circle).symbolSize(7)
                 }
                 ForEach(plots.target) { point in
-                    LineMark(x: .value("Час", point.date), y: .value("Ціль Авто", point.value),
-                             series: .value("Відрізок", "target-\(point.segment)"))
+                    LineMark(x: .value("Time", point.date), y: .value("Auto target", point.value),
+                             series: .value("Segment", "target-\(point.segment)"))
                         .foregroundStyle(.orange).interpolationMethod(.stepEnd)
                         .lineStyle(StrokeStyle(lineWidth: 1.5, dash: [5, 4]))
                         .symbol(.circle).symbolSize(7)
@@ -82,7 +82,7 @@ struct HistoryView: View {
             .chartYAxisLabel(position: .leading) { Text("°C") }
             .chartLegend(.hidden)
             .frame(height: 210)
-            .overlay { if plots.room.isEmpty && plots.target.isEmpty { empty("Ще немає вимірювань за цей період") } }
+            .overlay { if plots.room.isEmpty && plots.target.isEmpty { empty("No readings for this range yet") } }
         }
     }
 
@@ -94,8 +94,8 @@ struct HistoryView: View {
                 }
             }.font(.caption2)
             Chart(plots.activity) { interval in
-                RectangleMark(xStart: .value("Від", interval.start), xEnd: .value("До", interval.end),
-                              yStart: .value("Стан", 0), yEnd: .value("Стан", 1))
+                RectangleMark(xStart: .value("From", interval.start), xEnd: .value("To", interval.end),
+                              yStart: .value("State", 0), yEnd: .value("State", 1))
                     .foregroundStyle(interval.activity.color)
                     .accessibilityLabel(interval.activity.title)
             }
@@ -115,7 +115,7 @@ struct HistoryView: View {
     private var outdoorChart: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack {
-                Text(model.city.map { "Надворі · \($0.displayName)" } ?? "Надворі · виберіть місто")
+                Text(model.city.map { "Outdoor · \($0.displayName)" } ?? "Outdoor · choose a city")
                     .font(.caption).foregroundStyle(.teal)
                 Spacer()
                 if model.weatherBusy { ProgressView().controlSize(.mini) }
@@ -124,8 +124,8 @@ struct HistoryView: View {
                 }
             }
             Chart(plots.outdoor) { point in
-                LineMark(x: .value("Час", point.date), y: .value("Надворі", point.value),
-                         series: .value("Відрізок", point.segment))
+                LineMark(x: .value("Time", point.date), y: .value("Outdoor", point.value),
+                         series: .value("Segment", point.segment))
                     .foregroundStyle(.teal).symbol(.circle).symbolSize(10)
             }
             .chartXScale(domain: model.start...model.end, range: .plotDimension(padding: 0))
@@ -133,16 +133,16 @@ struct HistoryView: View {
             .chartYAxis { temperatureAxis }
             .chartYAxisLabel(position: .leading) { Text("°C") }
             .frame(height: 100)
-            .overlay { if plots.outdoor.isEmpty { empty(model.city == nil ? "Пошук міста — кнопка вгорі" : "Погода накопичується після вибору міста") } }
+            .overlay { if plots.outdoor.isEmpty { empty(model.city == nil ? "Use Choose city above to find your city" : "Weather history starts after choosing a city") } }
             HStack(spacing: 4) {
                 Link("Open-Meteo", destination: URL(string: "https://open-meteo.com/")!)
-                Text("· модель погоди")
+                Text("· weather model")
                 if let reading = model.outdoor.last {
                     Text("·")
                     Text(reading.date, format: .dateTime.day().month().hour().minute())
                 }
                 Spacer()
-                Link("Міста: GeoNames", destination: URL(string: "https://www.geonames.org/")!)
+                Link("Cities: GeoNames", destination: URL(string: "https://www.geonames.org/")!)
             }.font(.caption2).foregroundStyle(.secondary)
         }
     }
@@ -179,8 +179,8 @@ private struct CityChooser: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text("Місто для погоди").font(.headline)
-            TextField("Назва міста", text: $query).textFieldStyle(.roundedBorder)
+            Text("Weather city").font(.headline)
+            TextField("City name", text: $query).textFieldStyle(.roundedBorder)
             if busy { ProgressView().controlSize(.small) }
             if let message { Text(message).font(.caption).foregroundStyle(.secondary) }
             ForEach(results) { city in
@@ -193,7 +193,7 @@ private struct CityChooser: View {
                 .buttonStyle(.borderless)
                 .padding(.vertical, 4)
             }
-            Text("Назва міста надсилається Open-Meteo для пошуку; координати вибраного міста — для погоди.")
+            Text("The city name is sent to Open-Meteo for search; the selected city's coordinates are sent for weather.")
                 .font(.caption2).foregroundStyle(.secondary)
         }
         .padding(18).frame(width: 360)
@@ -208,11 +208,11 @@ private struct CityChooser: View {
                 let cities = try await model.searchCities(query)
                 try Task.checkCancellation()
                 results = cities
-                message = cities.isEmpty ? "Місто не знайдено. Спробуйте іншу назву." : nil
+                message = cities.isEmpty ? "City not found. Try another name." : nil
                 busy = false
             } catch is CancellationError {} catch {
                 guard !Task.isCancelled else { return }
-                message = "Пошук недоступний. Перевірте інтернет і повторіть спробу."
+                message = "Search unavailable. Check your internet connection and try again."
                 busy = false
             }
         }

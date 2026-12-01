@@ -11,7 +11,13 @@ from pathlib import Path
 
 from .weather import City, WeatherError, WeatherProvider
 
-RANGES = ((3, "3 год"), (12, "12 год"), (24, "24 год"), (72, "3 дні"), (168, "Тиждень"))
+RANGES = (
+    (3, "3 hours"),
+    (12, "12 hours"),
+    (24, "24 hours"),
+    (72, "3 days"),
+    (168, "7 days"),
+)
 ROOM_GAP = 90
 WEATHER_GAP = 1350
 
@@ -208,7 +214,7 @@ class History:
             self.city = self.store.selected_city()
         except (OSError, sqlite3.Error, ValueError, WeatherError):
             self.store = None
-            self.error = "Історія недоступна. Керування дуйкою працює далі."
+            self.error = "History is unavailable. Heater controls still work."
 
     def record(self, device_id, state):
         if not self.store or not device_id:
@@ -237,7 +243,7 @@ class History:
             self.last[device_id] = (at, signature)
             self.error = ""
         except (OSError, sqlite3.Error, ValueError):
-            self.error = "Не вдалося зберегти історію. Керування працює далі."
+            self.error = "Could not save history. Heater controls still work."
 
     def choose_city(self, city):
         if not self.store:
@@ -245,7 +251,7 @@ class History:
         try:
             self.store.select_city(city)
         except (OSError, sqlite3.Error, ValueError):
-            self.error = "Не вдалося зберегти вибір міста."
+            self.error = "Could not save the selected city."
             return False
         self.city = city
         self.generation += 1
@@ -271,6 +277,6 @@ class History:
                 self.weather_error = ""
         except Exception:
             if generation == self.generation:
-                self.weather_error = "Погода недоступна; нову точку не додано."
+                self.weather_error = "Weather is unavailable; no new reading was saved."
         finally:
             self.weather_busy = False

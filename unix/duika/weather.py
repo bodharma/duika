@@ -20,7 +20,7 @@ def number(value, low, high):
         or not math.isfinite(value)
         or not low <= value <= high
     ):
-        raise WeatherError("Некоректна відповідь сервісу погоди.")
+        raise WeatherError("Invalid weather response.")
     return float(value)
 
 
@@ -43,7 +43,7 @@ class City:
             or not isinstance(self.country, str)
             or not self.country.strip()
         ):
-            raise WeatherError("Некоректний вибір міста.")
+            raise WeatherError("Invalid city selection.")
         number(self.latitude, -90, 90)
         number(self.longitude, -180, 180)
 
@@ -65,7 +65,7 @@ class City:
             or not data["country"].strip()
             or not isinstance(data.get("admin1", ""), str)
         ):
-            raise WeatherError("Некоректна відповідь пошуку міст.")
+            raise WeatherError("Invalid city search response.")
         return cls(
             str(data["id"]),
             data["name"],
@@ -85,13 +85,13 @@ class Observation:
 def https_json(host, path, parameters):
     # No redirects: requests stay on the two fixed provider HTTPS hosts.
     if host not in ("api.open-meteo.com", "geocoding-api.open-meteo.com"):
-        raise WeatherError("Неприпустимий сервіс погоди.")
+        raise WeatherError("Weather provider is not allowed.")
     connection = http.client.HTTPSConnection(host, timeout=8)
     try:
         connection.request(
             "GET",
             path + "?" + urlencode(parameters),
-            headers={"Accept": "application/json", "User-Agent": "Duika/1.2"},
+            headers={"Accept": "application/json", "User-Agent": "Duika/1.2.1"},
         )
         response = connection.getresponse()
         if (
@@ -99,17 +99,17 @@ def https_json(host, path, parameters):
             or response.getheader("Content-Type", "").split(";")[0]
             != "application/json"
         ):
-            raise WeatherError("Сервіс погоди тимчасово недоступний.")
+            raise WeatherError("Weather is temporarily unavailable.")
         payload = response.read(1_000_001)
         if len(payload) > 1_000_000:
-            raise WeatherError("Завелика відповідь сервісу погоди.")
+            raise WeatherError("Weather response is too large.")
         result = json.loads(payload)
         if not isinstance(result, dict) or result.get("error"):
-            raise WeatherError("Некоректна відповідь сервісу погоди.")
+            raise WeatherError("Invalid weather response.")
         return result
     except (OSError, ValueError, http.client.HTTPException) as error:
         raise WeatherError(
-            "Не вдалося отримати погоду. Керування дуйкою працює далі."
+            "Could not fetch weather. Heater controls still work."
         ) from error
     finally:
         connection.close()
@@ -122,14 +122,14 @@ class WeatherProvider:
     def search(self, query):
         query = query.strip()
         if not 2 <= len(query) <= 100:
-            raise WeatherError("Введіть від 2 до 100 символів назви міста.")
+            raise WeatherError("Enter a city name with 2–100 characters.")
         data = self.transport(
             "geocoding-api.open-meteo.com",
             "/v1/search",
-            {"name": query, "count": 5, "language": "uk", "format": "json"},
+            {"name": query, "count": 5, "language": "en", "format": "json"},
         )
         if not isinstance(data, dict) or not isinstance(data.get("results", []), list):
-            raise WeatherError("Некоректна відповідь пошуку міст.")
+            raise WeatherError("Invalid city search response.")
         cities = [City.parse(item) for item in data.get("results", [])[:5]]
         return list({city.id: city for city in cities}.values())
 
@@ -152,12 +152,10 @@ class WeatherProvider:
             or not isinstance(data.get("current_units"), dict)
             or data["current_units"].get("temperature_2m") != "°C"
         ):
-            raise WeatherError("Некоректна відповідь сервісу погоди.")
+            raise WeatherError("Invalid weather response.")
         timestamp = number(data["current"].get("time"), 1, self.clock() + 300)
         if self.clock() - timestamp > 3600:
-            raise WeatherError(
-                "Сервіс повернув застарілу погоду; нову точку не додано."
-            )
+            raise WeatherError("Weather data is outdated; no new reading was saved.")
         return Observation(
             timestamp, number(data["current"].get("temperature_2m"), -100, 70)
         )

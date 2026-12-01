@@ -33,7 +33,7 @@ import Observation
             .appendingPathComponent("Library/Application Support/Duika", isDirectory: true)
             .appendingPathComponent("temperatures.sqlite")
         do { store = try TemperatureHistory(url: databaseURL) }
-        catch { store = nil; storageError = "Не вдалося відкрити історію температури." }
+        catch { store = nil; storageError = "Could not open temperature history." }
         reload()
     }
 
@@ -56,7 +56,7 @@ import Observation
                 lastRecorded = reading
             }
             reload(now: at)
-        } catch { storageError = "Не вдалося зберегти історію температури." }
+        } catch { storageError = "Could not save temperature history." }
     }
 
     func reload(now: Date = Date()) {
@@ -71,7 +71,7 @@ import Observation
         } catch {
             room = []
             outdoor = []
-            storageError = "Не вдалося прочитати історію температури."
+            storageError = "Could not read temperature history."
         }
     }
 
@@ -118,14 +118,14 @@ import Observation
         do {
             let reading = try await fetch(city)
             guard generation == weatherGeneration, self.city?.id == city.id, !Task.isCancelled else { return }
-            guard reading.cityID == city.id else { throw HeaterError.invalid("Некоректна відповідь погоди.") }
+            guard reading.cityID == city.id else { throw HeaterError.invalid("Invalid weather response.") }
             do {
                 try store?.record(reading)
                 reload()
-            } catch { storageError = "Не вдалося зберегти історію температури." }
+            } catch { storageError = "Could not save temperature history." }
         } catch is CancellationError {} catch {
             guard generation == weatherGeneration, !Task.isCancelled else { return }
-            weatherError = "Не вдалося оновити погоду. Повторіть спробу пізніше."
+            weatherError = "Could not update the weather. Try again later."
         }
     }
 }

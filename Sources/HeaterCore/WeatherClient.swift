@@ -16,7 +16,7 @@ public struct WeatherCity: Codable, Equatable, Identifiable, Sendable {
               !([name, country] + (region.map { [$0] } ?? [])).contains(where: { $0.rangeOfCharacter(from: .controlCharacters) != nil }),
               latitude.isFinite, longitude.isFinite,
               (-90...90).contains(latitude), (-180...180).contains(longitude) else {
-            throw HeaterError.invalid("Некоректні дані міста.")
+            throw HeaterError.invalid("Invalid city data.")
         }
         self.id = id
         self.name = name
@@ -49,11 +49,11 @@ public struct WeatherClient: Sendable {
         let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard name.count >= 2 else { return [] }
         guard name.count <= 200, name.rangeOfCharacter(from: .controlCharacters) == nil else {
-            throw HeaterError.invalid("Введіть назву міста.")
+            throw HeaterError.invalid("Enter a city name.")
         }
         let response: SearchResponse = try await get(host: "geocoding-api.open-meteo.com", path: "/v1/search", query: [
             URLQueryItem(name: "name", value: name), URLQueryItem(name: "count", value: "5"),
-            URLQueryItem(name: "language", value: "uk"), URLQueryItem(name: "format", value: "json")])
+            URLQueryItem(name: "language", value: "en"), URLQueryItem(name: "format", value: "json")])
         guard response.error != true else { throw Self.unavailable }
         return response.results ?? []
     }
@@ -72,7 +72,7 @@ public struct WeatherClient: Sendable {
                               temperature: response.current.temperature)
     }
 
-    private static var unavailable: HeaterError { .network("Не вдалося отримати погоду. Повторіть спробу пізніше.") }
+    private static var unavailable: HeaterError { .network("Could not fetch the weather. Try again later.") }
 
     private func get<T: Decodable>(host: String, path: String, query: [URLQueryItem]) async throws -> T {
         var components = URLComponents()

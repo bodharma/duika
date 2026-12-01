@@ -12,10 +12,10 @@ public enum HeaterError: LocalizedError {
     public var errorDescription: String? {
         switch self {
         case .invalid(let reason): reason
-        case .timeout: "Прилад не відповідає. Перевірте Wi-Fi та IP-адресу."
-        case .network(let reason): "Помилка мережі: \(reason)"
-        case .rejected: "Прилад відхилив команду."
-        case .unconfirmed: "Зміну не підтверджено приладом. Оновіть стан перед повтором."
+        case .timeout: "The heater is not responding. Check Wi-Fi and its IP address."
+        case .network(let reason): "Network error: \(reason)"
+        case .rejected: "The heater rejected the command."
+        case .unconfirmed: "The heater did not confirm the change. Refresh its status before trying again."
         }
     }
 }
@@ -35,12 +35,12 @@ struct PhilipsCipher {
     static func decrypt(_ envelope: String) throws -> Data {
         guard envelope.utf8.count >= 104, envelope.utf8.count == envelope.count,
               envelope.allSatisfy({ $0.isASCII && $0.isHexDigit }) else {
-            throw HeaterError.invalid("Пошкоджена відповідь приладу.")
+            throw HeaterError.invalid("The heater response is corrupted.")
         }
         let body = String(envelope.dropLast(64))
         guard sha256(body) == String(envelope.suffix(64)),
               let encrypted = Data(hex: String(body.dropFirst(8))), encrypted.count.isMultiple(of: 16) else {
-            throw HeaterError.invalid("Перевірка цілісності відповіді не пройшла.")
+            throw HeaterError.invalid("The response failed its integrity check.")
         }
         return try crypt(encrypted, key: String(body.prefix(8)), operation: CCOperation(kCCDecrypt))
     }
@@ -62,7 +62,7 @@ struct PhilipsCipher {
             CCCrypt(operation, CCAlgorithm(kCCAlgorithmAES), CCOptions(kCCOptionPKCS7Padding),
                     aesKey, aesKey.count, iv, bytes.baseAddress, input.count, &output, capacity, &written)
         }
-        guard status == kCCSuccess else { throw HeaterError.invalid("Не вдалося розшифрувати відповідь.") }
+        guard status == kCCSuccess else { throw HeaterError.invalid("Could not decrypt the response.") }
         return Data(output.prefix(written))
     }
 }

@@ -1,7 +1,6 @@
 [Desktop Entry]
 Type=Application
 Name=Duika
-Name[uk]=Дуйка
 Comment=Local Philips CX3120 heater controls
 Exec=duika
 Icon=duika

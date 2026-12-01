@@ -41,6 +41,7 @@ class ProviderTests(unittest.TestCase):
         self.assertEqual((host, path), ("geocoding-api.open-meteo.com", "/v1/search"))
         self.assertEqual(params["name"], "Синтетичне місто")
         self.assertEqual(params["count"], 5)
+        self.assertEqual(params["language"], "en")
 
     def test_empty_search_and_malformed_cities(self):
         self.assertEqual(WeatherProvider(Mock(return_value={})).search("Synthetic"), [])

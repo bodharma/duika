@@ -78,7 +78,7 @@ private final class WeatherFixtureProtocol: URLProtocol, @unchecked Sendable {
         XCTAssertEqual(url.host, "geocoding-api.open-meteo.com")
         XCTAssertEqual(url.path, "/v1/search")
         let query = Dictionary(uniqueKeysWithValues: try XCTUnwrap(URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems).map { ($0.name, $0.value ?? "") })
-        XCTAssertEqual(query, ["name": "Sample & Місто", "count": "5", "language": "uk", "format": "json"])
+        XCTAssertEqual(query, ["name": "Sample & Місто", "count": "5", "language": "en", "format": "json"])
         XCTAssertGreaterThan(request.timeoutInterval, 0)
         XCTAssertLessThanOrEqual(request.timeoutInterval, 30)
         XCTAssertFalse(request.httpShouldHandleCookies)

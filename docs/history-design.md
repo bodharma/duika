@@ -2,6 +2,8 @@
 
 Keep quick heater controls in the tray. Add a separate History window on
 macOS, Linux and FreeBSD. Version: 1.2.0.
+English is the primary interface language, including range labels, chart
+legends, city search and error messages.
 
 ## Visible behaviour
 

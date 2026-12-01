@@ -37,7 +37,7 @@ class Worker:
                 error = (
                     str(failure)
                     if isinstance(failure, HeaterError)
-                    else "Немає відповіді. Стан не підтверджено; пошук повториться."
+                    else "No response. State is unconfirmed; discovery will retry."
                 )
             GLib.idle_add(complete, error, value)
 
@@ -70,16 +70,16 @@ class App:
         self.rendering = False
         self.closed = False
         self.timer = None
-        self.window = Gtk.Window(title="Дуйка")
+        self.window = Gtk.Window(title="Duika")
         self.window.set_default_size(340, 360)
         self.window.set_border_width(20)
         self.window.connect("delete-event", self.hide)
         box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
         self.window.add(box)
-        title = Gtk.Label(label="Дуйка · Philips CX3120")
+        title = Gtk.Label(label="Duika · Philips CX3120")
         title.get_style_context().add_class("title")
         box.pack_start(title, False, False, 0)
-        self.summary = Gtk.Label(label="Пошук приладу…")
+        self.summary = Gtk.Label(label="Searching for heater…")
         self.summary.set_line_wrap(True)
         box.pack_start(self.summary, False, False, 0)
         self.message = Gtk.Label()
@@ -89,11 +89,11 @@ class App:
         box.pack_start(self.message, False, False, 0)
         self.devices = Gtk.ComboBoxText()
         self.devices.set_tooltip_text(
-            "Виберіть прилад за його локальною адресою та ідентифікатором"
+            "Select a heater by its local address and device ID"
         )
         self.devices.connect("changed", self.choose_device)
         box.pack_start(self.devices, False, False, 0)
-        self.power = Gtk.Button(label="Увімкнути")
+        self.power = Gtk.Button(label="Turn on")
         self.power.connect(
             "clicked",
             lambda _: self.command("D03102", int(not self.controller.state.power)),
@@ -102,52 +102,54 @@ class App:
         self.mode = Gtk.ComboBoxText()
         for value, label in MODES.items():
             self.mode.append(str(value), label)
-        self.mode.set_tooltip_text("Режим роботи")
+        self.mode.set_tooltip_text("Operating mode")
         self.mode.connect("changed", self.change_mode)
         box.pack_start(self.mode, False, False, 0)
         target_row = Gtk.Box(spacing=8)
-        target_row.pack_start(Gtk.Label(label="Задана °C"), False, False, 0)
+        target_row.pack_start(Gtk.Label(label="Target °C"), False, False, 0)
         self.target = Gtk.SpinButton.new_with_range(1, 37, 1)
         self.target.set_numeric(True)
         self.target.set_no_show_all(True)
-        self.target.set_tooltip_text("Температура для режиму Авто: 1–37 °C")
+        self.target.set_tooltip_text("Auto target temperature: 1–37 °C")
         target_row.pack_start(self.target, True, True, 0)
         self.unknown_target = Gtk.Label(label="—")
         self.unknown_target.set_no_show_all(True)
-        self.unknown_target.set_tooltip_text("Прилад не повідомив задану температуру")
+        self.unknown_target.set_tooltip_text(
+            "The heater did not report a target temperature"
+        )
         target_row.pack_start(self.unknown_target, True, True, 0)
-        self.apply_target = Gtk.Button(label="Задати")
+        self.apply_target = Gtk.Button(label="Set")
         self.apply_target.connect(
             "clicked", lambda _: self.command("D0310E", self.target.get_value_as_int())
         )
         target_row.pack_start(self.apply_target, False, False, 0)
         box.pack_start(target_row, False, False, 0)
-        self.oscillation = Gtk.CheckButton(label="Обертання · 45°")
+        self.oscillation = Gtk.CheckButton(label="Oscillation · 45°")
         self.oscillation.connect("toggled", self.change_oscillation)
         box.pack_start(self.oscillation, False, False, 0)
         actions = Gtk.Box(spacing=8)
-        self.search = Gtk.Button(label="Знайти / оновити")
+        self.search = Gtk.Button(label="Search / refresh")
         self.search.connect("clicked", lambda _: self.refresh(search=True))
         actions.pack_start(self.search, True, True, 0)
-        self.history_button = Gtk.Button(label="Історія")
+        self.history_button = Gtk.Button(label="History")
         self.history_button.connect("clicked", self.open_history)
         actions.pack_start(self.history_button, False, False, 0)
-        quit_button = Gtk.Button(label="Вийти")
+        quit_button = Gtk.Button(label="Quit")
         quit_button.connect("clicked", self.quit)
         actions.pack_start(quit_button, False, False, 0)
         box.pack_start(actions, False, False, 0)
         box.pack_start(
-            Gtk.Label(label=f"v{__version__} · локальне керування"), False, False, 0
+            Gtk.Label(label=f"v{__version__} · local control"), False, False, 0
         )
         self.menu = Gtk.Menu()
-        self.menu_summary = Gtk.MenuItem(label="Дуйка · пошук…")
+        self.menu_summary = Gtk.MenuItem(label="Duika · searching…")
         self.menu_summary.set_sensitive(False)
         self.menu.append(self.menu_summary)
         for label, callback in (
-            ("Керування…", self.present),
-            ("Історія…", self.open_history),
-            ("Знайти / оновити", lambda *_: self.refresh(search=True)),
-            ("Вийти", self.quit),
+            ("Controls…", self.present),
+            ("History…", self.open_history),
+            ("Search / refresh", lambda *_: self.refresh(search=True)),
+            ("Quit", self.quit),
         ):
             item = Gtk.MenuItem(label=label)
             item.connect("activate", callback)
@@ -167,11 +169,11 @@ class App:
                 )
                 self.indicator.set_status(indicator.IndicatorStatus.ACTIVE)
                 self.indicator.set_menu(self.menu)
-                self.indicator.set_title("Дуйка")
+                self.indicator.set_title("Duika")
                 break
         if self.indicator is None:
             self.tray = Gtk.StatusIcon.new_from_file(icon)
-            self.tray.set_title("Дуйка")
+            self.tray.set_title("Duika")
             self.tray.set_visible(True)
             self.tray.connect("activate", self.present)
             self.tray.connect("popup-menu", self.popup)
@@ -205,14 +207,14 @@ class App:
             coroutine.close()
             return
         self.busy = True
-        self.message.set_text("Зачекайте…")
+        self.message.set_text("Please wait…")
         self.render()
         self.worker.submit(coroutine, self.complete)
 
     def complete(self, error, _result=None):
         if not self.closed:
             self.busy = False
-            self.message.set_text(error or "Стан підтверджено приладом.")
+            self.message.set_text(error or "State confirmed by the heater.")
             self.history.record(self.controller.device_id, self.controller.state)
             self.render()
             self.refresh_history()
@@ -287,18 +289,18 @@ class App:
                 if connected and state.temperature is not None
                 else "— °C"
             )
-            activity = state.activity if connected else "Не підключено"
+            activity = state.activity if connected else "Disconnected"
             summary = f"{temperature} · {activity}"
             self.summary.set_text(summary)
             self.menu_summary.set_label(summary)
             if self.indicator:
                 self.indicator.set_label(temperature, "100.0 °C")
             if self.tray:
-                self.tray.set_tooltip_text(f"Дуйка · {summary}")
+                self.tray.set_tooltip_text(f"Duika · {summary}")
             if target_known:
                 self.target.set_value(state.target)
             if state:
-                self.power.set_label("Вимкнути" if state.power else "Увімкнути")
+                self.power.set_label("Turn off" if state.power else "Turn on")
                 self.mode.set_active_id(
                     str(state.mode) if state.mode is not None else None
                 )
