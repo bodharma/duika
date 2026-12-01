@@ -1,5 +1,10 @@
 # Verification — 2026-12-01
 
+Current release: **1.2.1**. See the [user and build guide](../README.md),
+[Unix installation guide](../unix/README.md) and [current design](design.md).
+Results below distinguish automated tests, installed-app observations and
+manual checks that have not been performed.
+
 ## Version 1.2.1: English interface
 
 Application-provided controls, menus, chart labels, accessibility text,
@@ -7,10 +12,30 @@ statuses, errors and bundle metadata now use English on every platform.
 City search requests English results; persisted locations and history are
 unchanged. English is recorded as the primary interface requirement.
 
-50 Swift tests and 54 Python tests pass. Native chart content was rendered
-and inspected with English labels. The GTK smoke check also verifies English
-window titles, control labels and all five range labels. The platform build
-workflow runs these checks on macOS, Linux and FreeBSD.
+All three jobs in the [1.2.1 release checks](https://github.com/bodharma/duika/actions/runs/46718173444)
+passed on `main` after [PR #3](https://github.com/bodharma/duika/pull/3) merged.
+
+| Platform | Verified automatically |
+| --- | --- |
+| macOS | 50 Swift tests, release build and signature verification; native chart content renders for all five ranges. |
+| Linux / Ubuntu 24.04 | 54 Python tests, wheel build/install and actual GTK/Cairo widgets under Xvfb, including English control labels and all five ranges. |
+| FreeBSD 15.1 VM | 54 Python tests, wheel build/install and the same installed GTK/Cairo smoke check under Xvfb. |
+
+The synthetic native chart render was inspected with English labels. The
+signed 1.2.1 app was installed locally; saved history and the selected city
+were retained, and fresh read-only observations from the physical heater
+continued after restart. No personal location or device identifiers appear
+in the retained test artifacts or this documentation.
+
+The public source and Git history passed secret scanning and a check for
+private identifiers. Application source and metadata contain English copy;
+Cyrillic remains only in intentional Unicode search fixtures. No new tests
+contact a physical heater or choose a personal city.
+
+Manual macOS window interaction, real Linux/FreeBSD tray placement, Wayland
+host integration, physical control writes and sensor accuracy remain
+unverified. Native chart rendering does not exercise AppKit-backed buttons
+or the complete window. Xvfb checks do not establish desktop-panel behaviour.
 
 ## Version 1.2.0: temperature history
 

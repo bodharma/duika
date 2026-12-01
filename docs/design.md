@@ -1,42 +1,97 @@
-# Duika
+# Duika application design · 1.2.1
 
-A native macOS menu bar app for a Philips CX3120 already paired to home Wi-Fi.
-The user wants the same quick access as a menu bar recording app.
+**Last updated:** 2026-12-01
 
-English is the primary and default interface language across macOS, Linux and
-FreeBSD. Apply it to controls, chart labels, accessibility text, errors, app
-metadata and city-search results. Preserve user-entered names, saved locations
-and Unicode input; changing interface copy must never reset user data.
+Duika provides local desktop controls for one selected Philips CX3120 already
+paired to Wi-Fi through Philips Air+. macOS uses a native SwiftUI menu bar panel;
+Linux and FreeBSD use a GTK 3 controls window and tray menu. Temperature history
+opens in a separate window on all three platforms.
 
-Use SwiftUI MenuBarExtra with a compact window: room temperature, power,
-target temperature (1–37 °C, Auto mode), Auto / Low / Medium / High / Fan,
-and 45° oscillation. Show connection failures and last refresh explicitly.
-Opening the panel starts discovery when no address is saved. A failed saved
-connection automatically triggers discovery and matches the saved device ID,
-including when several heaters respond. Manual IP entry is an advanced fallback.
-Store only the chosen local IP and device identifier in UserDefaults.
-Connect using the existing Philips encrypted CoAP protocol; use Apple's
-CommonCrypto and BSD sockets without external runtime dependencies.
+## Interface and runtime
 
-A Python helper would reuse aioairctrl directly but would require a Python
-runtime. Home Assistant/Homebridge would require an extra running service.
-Native Swift is the implementation choice for this single-device Mac app.
+English is the primary and default interface language, including controls,
+history charts, accessibility text, errors and app metadata. There is no language
+picker. City search requests English results (`language=en`); Unicode queries,
+provider names and existing saved city names remain intact.
 
-Scope: protocol and device mapping, UI state and menu, package metadata,
-local discovery/manual IP, tests, build/install instructions and attribution.
-No schedules, cloud credentials, multi-device management or automatic heating.
-Launching or reconnecting never changes power, mode or temperature.
-Verify model and device ID before writing; reject invalid ranges and unknown
-devices. Show a control as confirmed only after reading its value back.
+The controls show room temperature, explicit power on/off, Auto / Low · 900 W /
+Medium · 1200 W / High · 2000 W / Fan, Auto target temperature (1–37 °C), and 45°
+oscillation. Connection state, errors and unconfirmed changes remain visible.
+Changing a mode or target never adds a power-on command.
 
-## Implementation and checks
+Heater polling and history collection start when the app launches, without
+opening History or the macOS panel. Polling repeats about every 15 seconds and
+recovers a failed saved connection through discovery of the same device ID.
+Collection continues with windows hidden while the process runs. On Unix, closing
+the controls window without a working tray host quits the app. No login autostart
+or background service is installed; quitting leaves the heater's settings intact.
 
-1. Test encryption against an independent aioairctrl vector; test malformed
-   CoAP packets, device identification, temperature conversion and commands.
-2. Implement bounded UDP exchanges and read-only discovery; cancel one-shot
-   observations. Keep network work off the main actor and serialize controls.
-3. Build the SwiftUI menu and signed local app bundle with network usage text.
-4. Run tests and a local simulated heater through the actual CLI transport;
-   read the real heater if reachable. Never turn on heat during verification.
-5. Review the complete change, build release and install into ~/Applications.
-   Report hardware and visual checks separately from tests.
+## Architecture
+
+```text
+macOS: SwiftUI panel + History window
+       HeaterModel -> HeaterCore -> encrypted UDP CoAP -> heater
+                   -> HistoryModel -> SQLite + Apple Charts
+                                   -> URLSession -> Open-Meteo
+
+Unix:  GTK controls/tray + History window
+       asyncio worker -> Controller -> aioairctrl -> encrypted UDP CoAP -> heater
+                      -> History -> sqlite3 + Cairo
+                                 -> standard HTTPS client -> Open-Meteo
+```
+
+| Area | macOS | Linux / FreeBSD |
+| --- | --- | --- |
+| Runtime | macOS 14+, Swift 6, SwiftUI | Python 3.12+, system GTK 3 / PyGObject; FreeBSD 15.1 uses matching Python 3.12 packages |
+| Heater transport | `Sources/HeaterCore`, CommonCrypto and BSD sockets | `unix/duika/core.py`, aioairctrl 0.3.1 |
+| Discovery and selection | `Sources/Duika/Duika.swift`, `HeaterDiscovery` | `unix/duika/controller.py`, `unix/duika/discovery.py` |
+| History and weather | `Sources/Duika/HistoryModel.swift`, HeaterCore history/weather clients | `unix/duika/history.py`, `unix/duika/weather.py` |
+| Presentation | SwiftUI, Apple Charts | GTK 3, Cairo, AppIndicator or X11 StatusIcon |
+
+Network work runs outside UI updates. Commands are serialized, verify the
+CX3120 model and stable device identity before writing, and read back the result
+before confirming it. Startup, discovery and reconnection perform no writes.
+If multiple new heaters respond, the user selects one explicitly. A different
+device at a saved address never replaces the saved identity in the background.
+
+macOS discovery scans active `en*` IPv4 interfaces on /24–/30 subnets; manual IPv4
+entry is an advanced fallback. Unix discovery covers /24–/30, or the interface's
+own /24 portion on a larger subnet. Both use local UDP port 5683 and do not
+discover across routed/VLAN or isolated networks. See the installation guides
+for connectivity and tray requirements.
+
+## Local data and privacy
+
+| Data | macOS | Linux / FreeBSD |
+| --- | --- | --- |
+| Selected device ID and verified address | `local.duika.mac` preferences | `$XDG_CONFIG_HOME/duika/device.json`, default `~/.config/duika/device.json` |
+| Selected city and coordinates | Same preferences | History database |
+| Temperature/status history | `~/Library/Application Support/Duika/temperatures.sqlite` | `$XDG_DATA_HOME/duika/history.sqlite3`, default `~/.local/share/duika/history.sqlite3` |
+
+SQLite files have owner-only permissions. Histories stay separate by device or
+city and are never automatically deleted. Settings and history live outside the
+app bundle, source checkout and virtualenv. Quit before replacing the bundle or
+reinstalling the wheel; normal updates preserve those files.
+
+Heater control requires no cloud login, router credentials or API key. Optional
+city searches send the query to Open-Meteo geocoding; weather requests send the
+selected city's coordinates. Heater identity, LAN addresses and indoor readings
+are not sent to the weather provider. The fixed-secret heater protocol is
+intended for a trusted LAN. Weather or storage failures leave controls available.
+
+## Scope and verification
+
+This version includes local controls, bounded discovery, device identity checks,
+private temperature history and optional outdoor model weather. Schedules,
+notifications, CSV export, energy estimates, multi-device management and a 24/7
+collector are outside this version.
+
+Build/test coverage includes protocol vectors, malformed packets, command
+mapping, discovery, persistence, history gaps, English interface copy and
+synthetic GTK interactions. Passing these checks does not establish physical
+heater writes, live weather availability or integration with every desktop tray.
+
+Use the [main guide](../README.md) or [Unix installation guide](../unix/README.md)
+to build and run Duika. The [history design](history-design.md) specifies sampling
+and chart behaviour; [verification details](verification.md) records checks and
+their limits. See [protocol attribution](../THIRD_PARTY_NOTICES.md).
