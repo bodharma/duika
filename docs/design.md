@@ -6,6 +6,9 @@ The user wants the same quick access as a menu bar recording app.
 Use SwiftUI MenuBarExtra with a compact window: room temperature, power,
 target temperature (1–37 °C, Auto mode), Auto / Low / Medium / High / Fan,
 and 45° oscillation. Show connection failures and last refresh explicitly.
+Opening the panel starts discovery when no address is saved. A failed saved
+connection automatically triggers discovery and matches the saved device ID,
+including when several heaters respond. Manual IP entry is an advanced fallback.
 Store only the chosen local IP and device identifier in UserDefaults.
 Connect using the existing Philips encrypted CoAP protocol; use Apple's
 CommonCrypto and BSD sockets without external runtime dependencies.

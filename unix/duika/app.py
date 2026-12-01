@@ -1,0 +1,321 @@
+"""GTK controls with an AppIndicator or X11 notification-area icon."""
+
+import argparse
+import asyncio
+import importlib
+import signal
+import threading
+from pathlib import Path
+
+import gi
+
+gi.require_version("Gtk", "3.0")
+from gi.repository import GLib, Gtk  # noqa: E402
+
+from . import __version__  # noqa: E402
+from .controller import Controller  # noqa: E402
+from .core import MODES, HeaterError  # noqa: E402
+
+
+class Worker:
+    def __init__(self):
+        self.loop = asyncio.new_event_loop()
+        self.thread = threading.Thread(target=self.loop.run_forever, daemon=True)
+        self.thread.start()
+
+    def submit(self, coroutine, complete):
+        future = asyncio.run_coroutine_threadsafe(coroutine, self.loop)
+
+        def done(result):
+            try:
+                result.result()
+                error = None
+            except Exception as failure:
+                error = (
+                    str(failure)
+                    if isinstance(failure, HeaterError)
+                    else "Немає відповіді. Стан не підтверджено; пошук повториться."
+                )
+            GLib.idle_add(complete, error)
+
+        future.add_done_callback(done)
+
+    def stop(self):
+        async def cancel():
+            tasks = [
+                task
+                for task in asyncio.all_tasks()
+                if task is not asyncio.current_task()
+            ]
+            for task in tasks:
+                task.cancel()
+            await asyncio.gather(*tasks, return_exceptions=True)
+
+        future = asyncio.run_coroutine_threadsafe(cancel(), self.loop)
+        future.add_done_callback(
+            lambda _: self.loop.call_soon_threadsafe(self.loop.stop)
+        )
+
+
+class App:
+    def __init__(self, controller, *, status_icon=False, start=True):
+        self.controller = controller
+        self.worker = Worker()
+        self.busy = False
+        self.rendering = False
+        self.closed = False
+        self.timer = None
+        self.window = Gtk.Window(title="Дуйка")
+        self.window.set_default_size(340, 360)
+        self.window.set_border_width(20)
+        self.window.connect("delete-event", self.hide)
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
+        self.window.add(box)
+        title = Gtk.Label(label="Дуйка · Philips CX3120")
+        title.get_style_context().add_class("title")
+        box.pack_start(title, False, False, 0)
+        self.summary = Gtk.Label(label="Пошук приладу…")
+        self.summary.set_line_wrap(True)
+        box.pack_start(self.summary, False, False, 0)
+        self.message = Gtk.Label()
+        self.message.set_line_wrap(True)
+        self.message.set_max_width_chars(42)
+        self.message.set_selectable(True)
+        box.pack_start(self.message, False, False, 0)
+        self.devices = Gtk.ComboBoxText()
+        self.devices.set_tooltip_text(
+            "Виберіть прилад за його локальною адресою та ідентифікатором"
+        )
+        self.devices.connect("changed", self.choose_device)
+        box.pack_start(self.devices, False, False, 0)
+        self.power = Gtk.Button(label="Увімкнути")
+        self.power.connect(
+            "clicked",
+            lambda _: self.command("D03102", int(not self.controller.state.power)),
+        )
+        box.pack_start(self.power, False, False, 0)
+        self.mode = Gtk.ComboBoxText()
+        for value, label in MODES.items():
+            self.mode.append(str(value), label)
+        self.mode.set_tooltip_text("Режим роботи")
+        self.mode.connect("changed", self.change_mode)
+        box.pack_start(self.mode, False, False, 0)
+        target_row = Gtk.Box(spacing=8)
+        target_row.pack_start(Gtk.Label(label="Задана °C"), False, False, 0)
+        self.target = Gtk.SpinButton.new_with_range(1, 37, 1)
+        self.target.set_numeric(True)
+        self.target.set_no_show_all(True)
+        self.target.set_tooltip_text("Температура для режиму Авто: 1–37 °C")
+        target_row.pack_start(self.target, True, True, 0)
+        self.unknown_target = Gtk.Label(label="—")
+        self.unknown_target.set_no_show_all(True)
+        self.unknown_target.set_tooltip_text("Прилад не повідомив задану температуру")
+        target_row.pack_start(self.unknown_target, True, True, 0)
+        self.apply_target = Gtk.Button(label="Задати")
+        self.apply_target.connect(
+            "clicked", lambda _: self.command("D0310E", self.target.get_value_as_int())
+        )
+        target_row.pack_start(self.apply_target, False, False, 0)
+        box.pack_start(target_row, False, False, 0)
+        self.oscillation = Gtk.CheckButton(label="Обертання · 45°")
+        self.oscillation.connect("toggled", self.change_oscillation)
+        box.pack_start(self.oscillation, False, False, 0)
+        actions = Gtk.Box(spacing=8)
+        self.search = Gtk.Button(label="Знайти / оновити")
+        self.search.connect("clicked", lambda _: self.refresh(search=True))
+        actions.pack_start(self.search, True, True, 0)
+        quit_button = Gtk.Button(label="Вийти")
+        quit_button.connect("clicked", self.quit)
+        actions.pack_start(quit_button, False, False, 0)
+        box.pack_start(actions, False, False, 0)
+        box.pack_start(
+            Gtk.Label(label=f"v{__version__} · локальне керування"), False, False, 0
+        )
+        self.menu = Gtk.Menu()
+        self.menu_summary = Gtk.MenuItem(label="Дуйка · пошук…")
+        self.menu_summary.set_sensitive(False)
+        self.menu.append(self.menu_summary)
+        for label, callback in (
+            ("Керування…", self.present),
+            ("Знайти / оновити", lambda *_: self.refresh(search=True)),
+            ("Вийти", self.quit),
+        ):
+            item = Gtk.MenuItem(label=label)
+            item.connect("activate", callback)
+            self.menu.append(item)
+        self.menu.show_all()
+        self.indicator = self.tray = None
+        icon = str(Path(__file__).with_name("duika.svg"))
+        if not status_icon:
+            for namespace in ("AyatanaAppIndicator3", "AppIndicator3"):
+                try:
+                    gi.require_version(namespace, "0.1")
+                    indicator = importlib.import_module(f"gi.repository.{namespace}")
+                except (ValueError, ImportError):
+                    continue
+                self.indicator = indicator.Indicator.new(
+                    "duika", icon, indicator.IndicatorCategory.HARDWARE
+                )
+                self.indicator.set_status(indicator.IndicatorStatus.ACTIVE)
+                self.indicator.set_menu(self.menu)
+                self.indicator.set_title("Дуйка")
+                break
+        if self.indicator is None:
+            self.tray = Gtk.StatusIcon.new_from_file(icon)
+            self.tray.set_title("Дуйка")
+            self.tray.set_visible(True)
+            self.tray.connect("activate", self.present)
+            self.tray.connect("popup-menu", self.popup)
+        self.window.show_all()
+        self.render()
+        if start:
+            self.refresh()
+            self.timer = GLib.timeout_add_seconds(15, self.poll)
+
+    def present(self, *_):
+        self.window.show_all()
+        self.window.present()
+
+    def hide(self, *_):
+        if (
+            self.indicator is not None and self.indicator.get_property("connected")
+        ) or (self.tray and self.tray.is_embedded()):
+            self.window.hide()
+        else:
+            self.quit()
+        return True
+
+    def popup(self, _icon, button, timestamp):
+        self.menu.popup(
+            None, None, Gtk.StatusIcon.position_menu, self.tray, button, timestamp
+        )
+
+    def run(self, coroutine):
+        if self.busy or self.closed:
+            coroutine.close()
+            return
+        self.busy = True
+        self.message.set_text("Зачекайте…")
+        self.render()
+        self.worker.submit(coroutine, self.complete)
+
+    def complete(self, error):
+        if not self.closed:
+            self.busy = False
+            self.message.set_text(error or "Стан підтверджено приладом.")
+            self.render()
+        return False
+
+    def refresh(self, search=False):
+        self.run(self.controller.refresh(search=search))
+
+    def poll(self):
+        self.refresh()
+        return not self.closed
+
+    def choose_device(self, widget):
+        if not self.rendering and widget.get_active_id():
+            self.run(self.controller.select(widget.get_active_id()))
+
+    def change_mode(self, widget):
+        if not self.rendering and widget.get_active_id():
+            self.command("D0310C", int(widget.get_active_id()))
+
+    def change_oscillation(self, widget):
+        if not self.rendering:
+            self.command("D0320F", 45 if widget.get_active() else 0)
+
+    def command(self, key, value):
+        self.run(self.controller.command(key, value))
+
+    def render(self):
+        self.rendering = True
+        try:
+            state = self.controller.state
+            connected = state is not None
+            ready = connected and not self.busy
+            self.power.set_sensitive(ready)
+            self.mode.set_sensitive(ready)
+            self.oscillation.set_sensitive(ready and state.oscillation is not None)
+            target_known = connected and state.target is not None
+            auto = ready and state.mode == 0 and target_known
+            self.target.set_sensitive(auto)
+            self.target.set_visible(target_known)
+            self.unknown_target.set_visible(not target_known)
+            self.apply_target.set_sensitive(auto)
+            self.search.set_sensitive(not self.busy)
+            self.devices.set_sensitive(not self.busy and bool(self.controller.devices))
+            self.devices.remove_all()
+            for host, device in self.controller.devices:
+                self.devices.append(device.device_id, f"{host} · {device.device_id}")
+            self.devices.set_active_id(self.controller.device_id)
+            temperature = (
+                f"{state.temperature:.1f} °C"
+                if connected and state.temperature is not None
+                else "— °C"
+            )
+            activity = state.activity if connected else "Не підключено"
+            summary = f"{temperature} · {activity}"
+            self.summary.set_text(summary)
+            self.menu_summary.set_label(summary)
+            if self.indicator:
+                self.indicator.set_label(temperature, "100.0 °C")
+            if self.tray:
+                self.tray.set_tooltip_text(f"Дуйка · {summary}")
+            if target_known:
+                self.target.set_value(state.target)
+            if state:
+                self.power.set_label("Вимкнути" if state.power else "Увімкнути")
+                self.mode.set_active_id(
+                    str(state.mode) if state.mode is not None else None
+                )
+                self.oscillation.set_active(state.oscillation is True)
+        finally:
+            self.rendering = False
+
+    def quit(self, *_):
+        if self.closed:
+            return
+        self.closed = True
+        if self.timer:
+            GLib.source_remove(self.timer)
+        if self.tray:
+            self.tray.set_visible(False)
+        self.window.destroy()
+        self.worker.stop()
+        if Gtk.main_level():
+            Gtk.main_quit()
+
+
+def main():
+    parser = argparse.ArgumentParser(
+        description="Duika Linux / FreeBSD tray controller"
+    )
+    parser.add_argument("--version", action="version", version=__version__)
+    parser.add_argument(
+        "--self-check",
+        action="store_true",
+        help="exercise real GTK controls with synthetic data; no network",
+    )
+    args = parser.parse_args()
+    if not Gtk.init_check()[0]:
+        parser.exit(
+            1,
+            "GTK cannot open a display. Run in a desktop session or use Xvfb for --self-check.\n",
+        )
+    if args.self_check:
+        from .selfcheck import run
+
+        run()
+        return
+    try:
+        app = App(Controller())
+    except HeaterError as error:
+        parser.exit(1, f"{error}\n")
+    GLib.unix_signal_add(
+        GLib.PRIORITY_DEFAULT, signal.SIGINT, lambda: app.quit() or False
+    )
+    GLib.unix_signal_add(
+        GLib.PRIORITY_DEFAULT, signal.SIGTERM, lambda: app.quit() or False
+    )
+    Gtk.main()

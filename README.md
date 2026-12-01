@@ -1,58 +1,84 @@
-# Дуйка / Duika
+# Duika · 1.1.0
 
-A small native macOS menu bar controller for Philips CX3120 heaters already
-connected to Wi-Fi with Philips Air+. macOS 14 or newer; no Python, Home
-Assistant, cloud account or background service required.
+Desktop tray controls for Philips CX3120 heaters on macOS, Linux and FreeBSD.
+Pair the heater with your home Wi-Fi using Philips Air+, then Duika finds it
+locally. No cloud login, router password or manual IP is needed for normal use.
 
-## Use
+| Platform | App | Build from source |
+| --- | --- | --- |
+| macOS 14+ | Native SwiftUI menu bar panel | Swift 6 / Xcode Command Line Tools |
+| Linux | GTK 3 controls and system tray | Python 3.12+ and system GTK bindings |
+| FreeBSD 15.1 | GTK 3 controls and X11 tray | Python 3.12 and matching GTK bindings |
 
-1. Open `Duika.app` and click the heater icon in the Mac menu bar.
-2. Allow Local Network access when macOS asks.
-3. Click **Знайти**, or enter the heater's IPv4 address from Air+ or your router
-   and click **Підключити**. The Mac must be able to reach UDP port 5683.
-4. Use power, Auto / Low (900 W) / Medium (1200 W) / High (2000 W) / Fan,
-   target temperature in Auto (1–37 °C), and 45° oscillation.
+## Controls
 
-Power changes only when explicitly requested. Startup, discovery and reconnect
-only read status. Changing mode does not send an implicit power-on command.
-Controls display confirmed device readings rather than optimistic changes.
-An error disables controls until a successful refresh. Closing or quitting
-the app leaves the heater's own settings in effect.
+- Room temperature and heater activity.
+- Explicit power on/off, Auto, 900 W, 1200 W, 2000 W and fan modes.
+- Auto target temperature from 1 to 37 °C, plus 45° oscillation.
+- Automatic discovery and recovery when the saved address stops responding.
 
-The app refreshes every 15 seconds while the panel's task is active, and
-immediately after each command. Discovery searches physical IPv4 interfaces
-with networks up to /24; use manual IP for larger or routed networks.
-Only the selected IP and device identifier are saved in local preferences.
-A different device identifier at any address is rejected before any control
-command is sent, including after an IP change or discovery. Re-pairing/replacing the heater requires clearing the saved
-binding with `defaults delete local.duika.mac heaterDeviceID` while the app is
-closed, then reconnecting to the confirmed address.
+Duika remembers the selected device's identity and checks it before every
+control command. A different heater at the old address is never adopted
+in the background. Startup, reconnect and discovery do not change power or mode.
+Changes are shown as confirmed only after reading them back from the heater.
 
-Local CoAP is reverse engineered, and firmware compatibility needs a real
-device check. Its fixed-secret encryption is the device's existing protocol;
-use it on a trusted LAN. No internet listener or telemetry is included.
-
-## Build and install
-
-Requires Swift 6 / Xcode Command Line Tools. From this repository:
+## macOS source build
 
 ```sh
+git clone https://github.com/bodharma/duika.git
+cd duika
 bash build.sh
 mkdir -p ~/Applications
 ditto dist/Duika.app ~/Applications/Duika.app
+open ~/Applications/Duika.app
 ```
 
-The bundle is signed locally (ad hoc), rather than distributed or notarized.
-No automatic login item is installed. Add it in System Settings → General →
-Login Items if desired.
+Click the heater icon in the Mac menu bar. Allow Local Network access if macOS
+asks. The app searches automatically at startup; **Знайти дуйку** repeats the
+search. **Адреса вручну** is an advanced fallback. With several new heaters,
+select the intended device explicitly; a saved identity is never replaced by
+another device just because its address changes.
 
-Read-only terminal diagnostics:
+The locally built bundle is signed ad hoc; it is not a notarized distribution.
+No login item or background service is installed. Quitting leaves the heater's
+own settings in effect.
+
+## Linux and FreeBSD source builds
+
+Follow the [platform installation and desktop instructions](unix/README.md).
+They build an installable wheel from this source and include GTK dependencies,
+desktop launcher registration and offline verification commands.
+
+Linux uses AyatanaAppIndicator/AppIndicator where available. GNOME needs an
+AppIndicator host extension. FreeBSD/X11 can use GTK's legacy StatusIcon with
+a notification-area panel. A plain Wayland desktop cannot use that X11 fallback;
+see the platform guide for the exact tray requirements.
+
+## Network and local data
+
+The heater must be reachable over local UDP port 5683. Discovery is limited to
+directly attached IPv4 networks and at most a /24 per interface; routed, isolated
+or IPv6-only networks need separate connectivity. Exact discovery bounds are
+documented in each platform's guide.
+
+Only the selected device ID and verified address are saved locally: macOS
+preferences for `local.duika.mac`, or a private Unix configuration file. No
+cloud credentials, device inventory or telemetry are stored in this repository
+or sent to an external service. The device's fixed-secret CoAP protocol is
+reverse engineered and is intended for use on a trusted LAN.
+
+## Checks
 
 ```sh
-dist/Duika.app/Contents/MacOS/Duika --discover
-dist/Duika.app/Contents/MacOS/Duika --status 192.168.1.20
+swift test
+cd unix
+python -m unittest discover -s tests -v
 ```
 
-Tests include an independent aioairctrl encryption vector, malformed input,
-identity binding, and command acknowledgement/readback through a simulated
-heater on loopback UDP. See [protocol attribution](THIRD_PARTY_NOTICES.md).
+The [build workflow](.github/workflows/build.yml) builds macOS and Linux and
+runs the Unix build/tests in a FreeBSD VM. Unix GTK smoke tests use synthetic
+data under Xvfb and never contact a heater. These checks do not establish
+physical write behaviour or integration with every desktop panel.
+
+See [verification details](docs/verification.md) and [protocol attribution](THIRD_PARTY_NOTICES.md).
+Source is available under the [MIT License](LICENSE).

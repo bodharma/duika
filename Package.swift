@@ -9,5 +9,6 @@ let package = Package(
         .target(name: "HeaterCore"),
         .executableTarget(name: "Duika", dependencies: ["HeaterCore"]),
         .testTarget(name: "HeaterCoreTests", dependencies: ["HeaterCore"]),
+        .testTarget(name: "DuikaTests", dependencies: ["Duika", "HeaterCore"]),
     ]
 )
