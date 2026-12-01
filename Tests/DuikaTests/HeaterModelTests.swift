@@ -118,6 +118,89 @@ final class HeaterModelTests: XCTestCase {
         XCTAssertEqual(defaults.string(forKey: "heaterHost"), device.host)
     }
 
+    func testUncertainTimerWarningSurvivesReadsReconnectAndAppRestartUntilObservedInactive() async throws {
+        let defaults = preferences()
+        defer { defaults.removePersistentDomain(forName: defaultsSuite(defaults)) }
+        let active = try timerHeater(timer: 2, remaining: 60)
+        let model = HeaterModel(defaults: defaults, finder: { [active] }, reader: { _ in active.state },
+            writer: { _, _ in throw HeaterError.timerUncertain("Power changed; check the device timer in Philips Air+.") })
+        await model.discover()
+        await model.send(.timer(hours: 1))
+        XCTAssertTrue(model.timerWarning?.contains("Power changed") == true)
+        XCTAssertEqual(defaults.object(forKey: "timerUncertain") as? Bool, true)
+        await model.refresh()
+        XCTAssertTrue(model.online)
+        XCTAssertNil(model.error)
+        XCTAssertNotNil(model.timerWarning)
+        await model.connect()
+        XCTAssertNotNil(model.timerWarning)
+        let restarted = HeaterModel(defaults: defaults, finder: { [active] }, reader: { _ in active.state })
+        XCTAssertNotNil(restarted.timerWarning)
+        await restarted.refresh()
+        XCTAssertNotNil(restarted.timerWarning)
+
+        let inactive = try timerHeater(timer: 0, remaining: 0)
+        let cleared = HeaterModel(defaults: defaults, finder: { [inactive] }, reader: { _ in inactive.state })
+        await cleared.refresh()
+        XCTAssertNil(cleared.timerWarning)
+        XCTAssertNil(HeaterModel(defaults: defaults).timerWarning)
+    }
+
+    func testConfirmedExplicitTimerCommandClearsAnUncertainWarning() async throws {
+        let defaults = preferences()
+        defer { defaults.removePersistentDomain(forName: defaultsSuite(defaults)) }
+        let active = try timerHeater(timer: 2, remaining: 60)
+        let replies = TimerWrites(active.state)
+        let model = HeaterModel(defaults: defaults, finder: { [active] }, reader: { _ in active.state },
+                                writer: { _, _ in try await replies.next() })
+        await model.discover()
+        await model.send(.timer(hours: 1))
+        XCTAssertNotNil(model.timerWarning)
+        await model.refresh()
+        await model.send(.timer(hours: 1))
+        XCTAssertNil(model.timerWarning)
+        XCTAssertNil(HeaterModel(defaults: defaults).timerWarning)
+    }
+
+    func testPrewriteTimerErrorDoesNotCreateAnUncertaintyWarning() async throws {
+        let defaults = preferences()
+        defer { defaults.removePersistentDomain(forName: defaultsSuite(defaults)) }
+        let active = try timerHeater(timer: 2, remaining: 60)
+        for failure in [HeaterError.invalid("Off timer requires power on."), .timeout, .rejected] {
+            let model = HeaterModel(defaults: defaults, finder: { [active] }, writer: { _, _ in throw failure })
+            await model.discover()
+            await model.send(.timer(hours: 1))
+            XCTAssertNotNil(model.error)
+            XCTAssertNil(model.timerWarning)
+            XCTAssertNil(HeaterModel(defaults: defaults).timerWarning)
+        }
+    }
+
+    func testIncompleteInactiveTimerAndOtherSuccessfulCommandsDoNotClearWarning() async throws {
+        let defaults = preferences()
+        defer { defaults.removePersistentDomain(forName: defaultsSuite(defaults)) }
+        defaults.set(true, forKey: "timerUncertain")
+        for (timer, remaining): (Int?, Int?) in [(nil, nil), (0, nil), (0, 5)] {
+            let state = try timerHeater(timer: timer, remaining: remaining)
+            let model = HeaterModel(defaults: defaults, finder: { [state] }, reader: { _ in state.state },
+                                    writer: { _, _ in state.state })
+            await model.discover()
+            await model.send(.temperature(22))
+            XCTAssertNotNil(model.timerWarning)
+            XCTAssertNotNil(HeaterModel(defaults: defaults).timerWarning)
+        }
+    }
+
+    private func timerHeater(timer: Int?, remaining: Int?) throws -> DiscoveredHeater {
+        var fields: [String: Any] = [
+            "D01S05": "CX3120/01", "DeviceId": "owned-heater", "D03102": 1,
+            "D0310C": 0, "D0310E": 22,
+        ]
+        fields["D03110"] = timer
+        fields["D03211"] = remaining
+        return DiscoveredHeater(host: "192.0.2.21", state: try HeaterSnapshot(reported: fields))
+    }
+
     private func heater(id: String, host: String) throws -> DiscoveredHeater {
         DiscoveredHeater(host: host, state: try HeaterSnapshot(reported: [
             "D01S05": "CX3120/01", "DeviceId": id, "D03102": 0,
@@ -141,4 +224,14 @@ private actor SearchReplies {
     var replies: [[DiscoveredHeater]]
     init(_ replies: [[DiscoveredHeater]]) { self.replies = replies }
     func next() -> [DiscoveredHeater] { replies.isEmpty ? [] : replies.removeFirst() }
+}
+
+private actor TimerWrites {
+    private var first = true
+    let state: HeaterSnapshot
+    init(_ state: HeaterSnapshot) { self.state = state }
+    func next() throws -> HeaterSnapshot {
+        if first { first = false; throw HeaterError.timerUncertain("Check the timer in Philips Air+.") }
+        return state
+    }
 }

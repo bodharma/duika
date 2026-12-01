@@ -1,4 +1,5 @@
 import Darwin
+import CoreFoundation
 import Foundation
 
 public enum HeaterMode: Int, CaseIterable, Identifiable, Sendable {
@@ -27,6 +28,8 @@ public struct HeaterSnapshot: Sendable, Codable {
     public let temperature: Double?
     public let oscillating: Bool?
     public let heating: Int?
+    public let timer: Int?
+    public let timerRemainingMinutes: Int?
 
     init(reported: [String: Any]) throws {
         guard let model = reported["D01S05"] as? String,
@@ -52,6 +55,12 @@ public struct HeaterSnapshot: Sendable, Codable {
         temperature = integer("D03224").flatMap { (-500...1_000).contains($0) ? Double($0) / 10 : nil }
         oscillating = integer("D0320F").flatMap { [0, 45].contains($0) ? $0 == 45 : nil }
         heating = integer("D0313F")
+        func timerInteger(_ key: String, range: ClosedRange<Int>) -> Int? {
+            if let number = reported[key] as? NSNumber, CFGetTypeID(number) == CFBooleanGetTypeID() { return nil }
+            return integer(key).flatMap { range.contains($0) ? $0 : nil }
+        }
+        timer = timerInteger("D03110", range: 0...13)
+        timerRemainingMinutes = timerInteger("D03211", range: 0...720)
     }
 
     public var activity: String {
@@ -68,7 +77,7 @@ public struct HeaterSnapshot: Sendable, Codable {
 extension HeaterMode: Codable {}
 
 public enum HeaterCommand: Sendable {
-    case power(Bool), mode(HeaterMode), temperature(Int), oscillation(Bool)
+    case power(Bool), mode(HeaterMode), temperature(Int), oscillation(Bool), timer(hours: Int)
 
     func values() throws -> [String: Int] {
         switch self {
@@ -78,15 +87,22 @@ public enum HeaterCommand: Sendable {
             guard (1...37).contains(value) else { throw HeaterError.invalid("Temperature must be between 1 and 37 °C.") }
             return ["D0310E": value]
         case .oscillation(let enabled): return ["D0320F": enabled ? 45 : 0]
+        case .timer(let hours):
+            guard (0...12).contains(hours) else { throw HeaterError.invalid("Off timer must be between 1 and 12 hours, or cancelled.") }
+            return ["D03110": hours == 0 ? 0 : hours + 1]
         }
     }
 
     func matches(_ state: HeaterSnapshot) -> Bool {
         switch self {
-        case .power(let value): state.isOn == value
-        case .mode(let value): state.mode == value
-        case .temperature(let value): state.target == value
-        case .oscillation(let value): state.oscillating == value
+        case .power(let value): return state.isOn == value
+        case .mode(let value): return state.mode == value
+        case .temperature(let value): return state.target == value
+        case .oscillation(let value): return state.oscillating == value
+        case .timer(let hours):
+            guard (0...12).contains(hours), state.isOn, let remaining = state.timerRemainingMinutes else { return false }
+            if hours == 0 { return state.timer == 0 && remaining == 0 }
+            return state.timer == hours + 1 && ((hours * 60 - 1)...(hours * 60)).contains(remaining)
         }
     }
 }
@@ -116,19 +132,42 @@ public actor HeaterClient {
         if case .temperature = command, before.mode != .auto {
             throw HeaterError.invalid("Target temperature is available in Auto mode.")
         }
+        if case .timer(let hours) = command {
+            guard before.isOn else { throw HeaterError.invalid("Off timer requires the heater to be on. A timer set while off can turn it on later.") }
+            guard let timer = before.timer, let remaining = before.timerRemainingMinutes,
+                  timer != 0 || remaining == 0 else { throw HeaterError.invalid("The heater did not report a supported timer state.") }
+            if timer > 0 && remaining <= 1 {
+                throw HeaterError.invalid("The current timer is about to expire. Wait for the heater's next state before changing it.")
+            }
+            if hours == 0 && timer == 0 { return before }
+        }
         var desired: [String: Any] = ["CommandType": "app", "DeviceId": "", "EnduserId": ""]
         values.forEach { desired[$0.key] = $0.value }
         let json = try JSONSerialization.data(withJSONObject: ["state": ["desired": desired]], options: [.sortedKeys])
         let payload = Data(try cipher.encrypt(json).utf8)
-        let response = try session.exchange(code: 2, path: "control", payload: payload)
-        guard let ack = try JSONSerialization.jsonObject(with: response) as? [String: Any],
-              ack["status"] as? String == "success" else { throw HeaterError.rejected }
-        for _ in 0..<3 {
-            let after = try read(session)
-            if command.matches(after) { return after }
-            Thread.sleep(forTimeInterval: 0.25)
+        var receivedControlResponse = false
+        do {
+            let response = try session.exchange(code: 2, path: "control", payload: payload)
+            receivedControlResponse = true
+            guard let ack = try JSONSerialization.jsonObject(with: response) as? [String: Any],
+                  ack["status"] as? String == "success" else { throw HeaterError.rejected }
+            for _ in 0..<3 {
+                let after = try read(session)
+                if case .timer = command, !after.isOn {
+                    throw HeaterError.timerUncertain("Power changed during the timer request. Its action is uncertain; check the device timer in Philips Air+.")
+                }
+                if command.matches(after) { return after }
+                Thread.sleep(forTimeInterval: 0.25)
+            }
+            throw HeaterError.unconfirmed
+        } catch {
+            if case .timer = command {
+                if !receivedControlResponse, case HeaterError.rejected = error { throw error }
+                if case HeaterError.timerUncertain = error { throw error }
+                throw HeaterError.timerUncertain("The timer request may have been applied. Check the device timer in Philips Air+ before trying again.")
+            }
+            throw error
         }
-        throw HeaterError.unconfirmed
     }
 
     private func synchronize(_ session: CoAPSession) throws -> PhilipsCipher {

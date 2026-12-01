@@ -1,4 +1,4 @@
-# Duika application design · 1.2.1
+# Duika application design · 1.3.0
 
 **Last updated:** 2026-12-01
 
@@ -18,6 +18,10 @@ The controls show room temperature, explicit power on/off, Auto / Low · 900 W /
 Medium · 1200 W / High · 2000 W / Fan, Auto target temperature (1–37 °C), and 45°
 oscillation. Connection state, errors and unconfirmed changes remain visible.
 Changing a mode or target never adds a power-on command.
+The off timer supports a guarded native 1–12 hour countdown and cancellation.
+History adds exact hover observations, daily comparison, observed heating and
+warming summaries, and explicit CSV export. See the
+[timer and insights design](timer-insights-design.md) for the guard/calculation rules.
 
 Heater polling and history collection start when the app launches, without
 opening History or the macOS panel. Polling repeats about every 15 seconds and
@@ -66,6 +70,7 @@ for connectivity and tray requirements.
 | --- | --- | --- |
 | Selected device ID and verified address | `local.duika.mac` preferences | `$XDG_CONFIG_HOME/duika/device.json`, default `~/.config/duika/device.json` |
 | Selected city and coordinates | Same preferences | History database |
+| Unconfirmed timer warning | Same preferences | Private device-scoped flags in `timer-warning.json` beside `device.json` |
 | Temperature/status history | `~/Library/Application Support/Duika/temperatures.sqlite` | `$XDG_DATA_HOME/duika/history.sqlite3`, default `~/.local/share/duika/history.sqlite3` |
 
 SQLite files have owner-only permissions. Histories stay separate by device or
@@ -81,9 +86,10 @@ intended for a trusted LAN. Weather or storage failures leave controls available
 
 ## Scope and verification
 
-This version includes local controls, bounded discovery, device identity checks,
-private temperature history and optional outdoor model weather. Schedules,
-notifications, CSV export, energy estimates, multi-device management and a 24/7
+This version includes local controls, a native off timer, bounded discovery,
+device identity checks, private temperature history, analysis/CSV export and
+optional outdoor model weather. Recurring schedules, notifications,
+energy estimates, multi-device management and a 24/7
 collector are outside this version.
 
 Build/test coverage includes protocol vectors, malformed packets, command

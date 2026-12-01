@@ -5,6 +5,7 @@ import asyncio
 import importlib
 import signal
 import threading
+from datetime import datetime
 from pathlib import Path
 
 import gi
@@ -70,6 +71,9 @@ class App:
         self.rendering = False
         self.closed = False
         self.timer = None
+        self.observed_at = None
+        self.timer_device_id = None
+        self.timer_action_pending = False
         self.window = Gtk.Window(title="Duika")
         self.window.set_default_size(340, 360)
         self.window.set_border_width(20)
@@ -127,6 +131,32 @@ class App:
         self.oscillation = Gtk.CheckButton(label="Oscillation · 45°")
         self.oscillation.connect("toggled", self.change_oscillation)
         box.pack_start(self.oscillation, False, False, 0)
+        timer_row = Gtk.Box(spacing=8)
+        timer_row.pack_start(Gtk.Label(label="Off timer"), False, False, 0)
+        self.off_timer = Gtk.ComboBoxText()
+        self.off_timer.append("0", "Off")
+        for hours in range(1, 13):
+            self.off_timer.append(
+                str(hours + 1), f"{hours} hour" + ("s" if hours != 1 else "")
+            )
+        self.off_timer.set_tooltip_text(
+            "Requires power on. Setting a timer while off can arm delayed power-on. Other controllers can change device state."
+        )
+        self.off_timer.connect("changed", self.update_timer_button)
+        timer_row.pack_start(self.off_timer, True, True, 0)
+        self.apply_timer = Gtk.Button(label="Apply")
+        self.apply_timer.connect("clicked", self.apply_off_timer)
+        timer_row.pack_start(self.apply_timer, False, False, 0)
+        box.pack_start(timer_row, False, False, 0)
+        self.timer_status = Gtk.Label()
+        self.timer_status.set_line_wrap(True)
+        self.timer_status.set_max_width_chars(42)
+        box.pack_start(self.timer_status, False, False, 0)
+        self.timer_warning = Gtk.Label()
+        self.timer_warning.set_line_wrap(True)
+        self.timer_warning.set_max_width_chars(42)
+        self.timer_warning.set_no_show_all(True)
+        box.pack_start(self.timer_warning, False, False, 0)
         actions = Gtk.Box(spacing=8)
         self.search = Gtk.Button(label="Search / refresh")
         self.search.connect("clicked", lambda _: self.refresh(search=True))
@@ -215,7 +245,12 @@ class App:
         if not self.closed:
             self.busy = False
             self.message.set_text(error or "State confirmed by the heater.")
+            if self.controller.state is not None:
+                self.observed_at = self.history.clock()
             self.history.record(self.controller.device_id, self.controller.state)
+            if self.timer_action_pending and error is None:
+                self.timer_device_id = None
+            self.timer_action_pending = False
             self.render()
             self.refresh_history()
         return False
@@ -260,7 +295,30 @@ class App:
         if not self.rendering:
             self.command("D0320F", 45 if widget.get_active() else 0)
 
+    def update_timer_button(self, *_):
+        state = self.controller.state
+        ready = (
+            state is not None
+            and not self.busy
+            and state.power
+            and state.timer is not None
+            and state.remaining is not None
+            and not (state.timer != 0 and state.remaining <= 1)
+        )
+        self.apply_timer.set_sensitive(
+            ready and self.off_timer.get_active_id() is not None
+        )
+
+    def apply_off_timer(self, *_):
+        if (
+            self.apply_timer.get_sensitive()
+            and self.off_timer.get_active_id() is not None
+        ):
+            self.command("D03110", int(self.off_timer.get_active_id()))
+
     def command(self, key, value):
+        if key == "D03110" and not self.busy and not self.closed:
+            self.timer_action_pending = True
         self.run(self.controller.command(key, value))
 
     def render(self):
@@ -278,6 +336,51 @@ class App:
             self.target.set_visible(target_known)
             self.unknown_target.set_visible(not target_known)
             self.apply_target.set_sensitive(auto)
+            timer_known = (
+                connected and state.timer is not None and state.remaining is not None
+            )
+            near_expiry = timer_known and state.timer != 0 and state.remaining <= 1
+            self.off_timer.set_sensitive(
+                ready and state.power and timer_known and not near_expiry
+            )
+            if timer_known and self.timer_device_id != state.device_id:
+                self.off_timer.set_active_id(str(state.timer))
+                self.timer_device_id = state.device_id
+            self.update_timer_button()
+            if timer_known:
+                setting = (
+                    "Off"
+                    if state.timer == 0
+                    else "code 1"
+                    if state.timer == 1
+                    else f"{state.timer - 1} hour" + ("s" if state.timer != 2 else "")
+                )
+                observed = (
+                    datetime.fromtimestamp(self.observed_at)
+                    .astimezone()
+                    .strftime("%d %b %H:%M:%S %Z")
+                    if self.observed_at is not None
+                    else "not observed yet"
+                )
+                detail = f"Device timer: {setting} · {state.remaining} min remaining · observed {observed}."
+                if not state.power:
+                    detail += " Changes require power on; a timer set while off can arm delayed power-on."
+                elif near_expiry:
+                    detail += " Timer is near expiry; wait for a fresh observation."
+            else:
+                detail = "Timer unavailable: waiting for known device timer readings."
+            self.timer_status.set_text(detail)
+            warnings = []
+            if self.controller.timer_uncertain:
+                warnings.append(
+                    "Timer outcome is uncertain. Check the reported timer before changing it."
+                )
+            if self.controller.timer_warning_save_failed:
+                warnings.append(
+                    "Timer warning could not be saved; it may not survive restart."
+                )
+            self.timer_warning.set_text(" ".join(warnings))
+            self.timer_warning.set_visible(bool(warnings))
             self.search.set_sensitive(not self.busy)
             self.devices.set_sensitive(not self.busy and bool(self.controller.devices))
             self.devices.remove_all()

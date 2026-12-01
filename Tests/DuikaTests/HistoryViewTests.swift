@@ -37,11 +37,11 @@ final class HistoryViewTests: XCTestCase {
             model.range = range
             model.reload(now: end)
             // ImageRenderer cannot render the AppKit-backed ScrollView container.
-            let renderer = ImageRenderer(content: HistoryView(model: model).content.frame(width: 840, height: 690)
+            let renderer = ImageRenderer(content: HistoryView(model: model).content.frame(width: 840, height: 1050)
                 .background(Color.white).environment(\.colorScheme, .light))
             let image = try XCTUnwrap(renderer.cgImage)
             XCTAssertEqual(image.width, 840)
-            XCTAssertEqual(image.height, 690)
+            XCTAssertEqual(image.height, 1050)
             let pixels = try XCTUnwrap(image.dataProvider?.data) as Data
             XCTAssertGreaterThan(Set(pixels.withUnsafeBytes { Array($0.bindMemory(to: UInt32.self)) }).count, 10)
             if range == .threeHours, let path = ProcessInfo.processInfo.environment["DUIKA_SELF_CHECK_IMAGE"] {

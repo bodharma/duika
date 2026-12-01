@@ -1,4 +1,4 @@
-# Duika · 1.2.1
+# Duika · 1.3.0
 
 **Last updated:** 2026-12-01
 
@@ -26,6 +26,22 @@ Duika remembers the selected device's identity and checks it before every
 control command. A different heater at the old address is never adopted
 in the background. Startup, reconnect and discovery do not change power or mode.
 Changes are shown as confirmed only after reading them back from the heater.
+
+## Device-side off timer
+
+While the heater is on, choose **1–12 hours** under **Off timer** and click
+**Set** on macOS or **Apply** on Unix. **Cancel** clears it on macOS;
+choose **Off** and apply on Unix. Remaining minutes come from the device,
+refreshed with heater observations. The device owns the countdown, so it does
+not depend on the desktop app staying open.
+
+Changes require a fresh verified on-state and supported timer fields. Controls
+are unavailable while off or during the final minute of an active countdown.
+A timer set while off can schedule power-on instead; avoid changing power from
+another controller during a timer request. Uncertain results stay visible
+through refreshes and restart until a clear timer is observed or an explicit
+timer action is confirmed. Duika never retries a timer write or adds a power
+command. This is an off timer, not a recurring schedule.
 
 ## Temperature history
 
@@ -57,6 +73,21 @@ without opening either window and continues with both windows closed
 while Duika is running. History begins when collection starts: sleeping,
 quitting and connection loss leave gaps. City and device histories stay
 separate. Weather or storage errors do not disable heater controls.
+
+Hover over either temperature plot for actual nearby observations and their
+timestamps. The insights summary shows room minimum/maximum, observed heating
+time, known-state coverage and net warming rate. The daily comparison groups the
+selected range by local date. A partial day or missing interval is not treated
+as a complete day of data. Warming rate uses continuous heating runs of at least
+five minutes with valid temperatures; a negative rate means cooling.
+
+**Export CSV** snapshots the displayed range and selected device/city, then
+opens a save dialog. Heater and outdoor observations retain separate UTC
+timestamps; missing values remain empty. The export contains readings and
+state, not device identifiers, addresses, city names or coordinates. Keep
+personal exports outside the public source checkout. See the
+[timer and insights design](docs/timer-insights-design.md) for calculation and
+CSV column details.
 
 ## macOS source build
 

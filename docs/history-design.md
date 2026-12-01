@@ -1,4 +1,4 @@
-# Temperature history — approved option 2 · 1.2.1
+# Temperature history — approved option 2 · 1.3.0
 
 **Last updated:** 2026-12-01
 
@@ -75,8 +75,10 @@ synthetic state without contacting a heater.
 
 Physical sensor accuracy, heater writes, live provider/LAN availability and real
 desktop tray placement require separate runtime checks. A running desktop app
-does not provide a 24/7 collector. Schedules, notifications, CSV export and energy
+does not provide a 24/7 collector. Schedules, notifications and energy
 estimates are outside this version.
 
 See the [main guide](../README.md), [Unix guide](../unix/README.md),
 [application design](design.md) and [verification details](verification.md).
+The [timer and insights extension](timer-insights-design.md) specifies hover,
+daily analysis and selected-range CSV export added in 1.3.0.

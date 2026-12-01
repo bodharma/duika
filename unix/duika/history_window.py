@@ -7,8 +7,9 @@ from datetime import datetime
 import gi
 
 gi.require_version("Gtk", "3.0")
-from gi.repository import Gtk  # noqa: E402
+from gi.repository import Gdk, Gtk  # noqa: E402
 
+from .analysis import csv_data, nearest_observation, summarize, write_csv  # noqa: E402
 from .history import RANGES, ROOM_GAP, WEATHER_GAP, segments  # noqa: E402
 
 ROOM = (0.55, 0.67, 0.93)
@@ -32,7 +33,7 @@ class HistoryWindow:
         self.results = []
         self.search_generation = 0
         self.window = Gtk.Window(title="Duika · Temperature history")
-        self.window.set_default_size(820, 650)
+        self.window.set_default_size(900, 820)
         self.window.set_border_width(16)
         self.window.connect("delete-event", lambda *_: self.window.hide() or True)
         box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
@@ -48,14 +49,60 @@ class HistoryWindow:
         top.pack_start(
             Gtk.Label(label="Room near heater · active Auto target"), True, True, 0
         )
+        self.export_button = Gtk.Button(label="Export CSV…")
+        self.export_button.connect("clicked", self.export_csv)
+        top.pack_start(self.export_button, False, False, 0)
         box.pack_start(top, False, False, 0)
+        self.summary = Gtk.Label()
+        self.summary.set_line_wrap(True)
+        self.summary.set_xalign(0)
+        box.pack_start(self.summary, False, False, 0)
         self.canvas = Gtk.DrawingArea()
         self.canvas.set_size_request(580, 360)
         self.canvas.connect("draw", self.draw)
+        self.canvas.add_events(
+            Gdk.EventMask.POINTER_MOTION_MASK | Gdk.EventMask.LEAVE_NOTIFY_MASK
+        )
+        self.canvas.connect("motion-notify-event", self.hover)
+        self.canvas.connect(
+            "leave-notify-event",
+            lambda *_: (
+                self.hover_label.set_text("Move over a chart for exact observations.")
+                or False
+            ),
+        )
         self.canvas.set_tooltip_text(
             "Blue: room near heater; orange steps: active Auto target; green: outdoors. Gaps indicate missing data."
         )
         box.pack_start(self.canvas, True, True, 0)
+        self.hover_label = Gtk.Label(label="Move over a chart for exact observations.")
+        self.hover_label.set_xalign(0)
+        self.hover_label.set_line_wrap(True)
+        self.hover_label.set_selectable(True)
+        box.pack_start(self.hover_label, False, False, 0)
+        self.daily_rows = Gtk.ListStore(str, str, str, str, str)
+        self.daily = Gtk.TreeView(model=self.daily_rows)
+        for index, label in enumerate(
+            ("Local date", "Heating", "Known / coverage", "Min °C", "Max °C")
+        ):
+            self.daily.append_column(
+                Gtk.TreeViewColumn(label, Gtk.CellRendererText(), text=index)
+            )
+        daily_scroll = Gtk.ScrolledWindow()
+        daily_scroll.set_policy(Gtk.PolicyType.AUTOMATIC, Gtk.PolicyType.AUTOMATIC)
+        daily_scroll.set_size_request(-1, 95)
+        daily_scroll.add(self.daily)
+        box.pack_start(daily_scroll, False, False, 0)
+        note = Gtk.Label(
+            label="Observed intervals only, not a prediction or a full-day energy measurement."
+        )
+        note.set_xalign(0)
+        note.set_line_wrap(True)
+        box.pack_start(note, False, False, 0)
+        self.export_status = Gtk.Label()
+        self.export_status.set_line_wrap(True)
+        self.export_status.set_xalign(0)
+        box.pack_start(self.export_status, False, False, 0)
         legend = Gtk.Label(label="State: heating · idle · fan · off · unknown")
         legend.set_markup(
             'State: <span foreground="#ef9f76">● heating</span> · <span foreground="#82c8be">● idle</span> · <span foreground="#8caaee">● fan</span> · <span foreground="#73788c">● off</span> · <span foreground="#bba6de">● unknown</span>'
@@ -154,7 +201,111 @@ class HistoryWindow:
                 if text
             )
         )
+        result = summarize(self.room, self.start, self.end)
+        minimum = self.temperature_text(result.minimum)
+        maximum = self.temperature_text(result.maximum)
+        rate = (
+            f"{result.warming_rate:+.2f} °C/h"
+            if result.warming_rate is not None
+            else "—"
+        )
+        self.summary.set_text(
+            f"Room min/max: {minimum} / {maximum} · Observed heating: {self.duration_text(result.heating_seconds)} · Known coverage: {result.coverage:.0%} ({self.duration_text(result.observed_seconds)}) · Net warming: {rate}"
+        )
+        self.daily_rows.clear()
+        for day in result.days:
+            self.daily_rows.append(
+                (
+                    str(day.date),
+                    self.duration_text(day.heating_seconds),
+                    f"{self.duration_text(day.observed_seconds)} / {day.coverage:.0%}",
+                    self.temperature_text(day.minimum),
+                    self.temperature_text(day.maximum),
+                )
+            )
         self.canvas.queue_draw()
+
+    @staticmethod
+    def temperature_text(value):
+        return f"{value:.1f} °C" if value is not None else "—"
+
+    @staticmethod
+    def duration_text(seconds):
+        hours, remainder = divmod(int(seconds), 3600)
+        minutes, seconds = divmod(remainder, 60)
+        return (
+            " ".join(
+                f"{value}{unit}"
+                for value, unit in ((hours, "h"), (minutes, "m"), (seconds, "s"))
+                if value
+            )
+            or "0s"
+        )
+
+    def hover(self, widget, event):
+        width = max(1, widget.get_allocated_width() - 82)
+        if not 62 <= event.x <= 62 + width:
+            self.hover_label.set_text("Move over a chart for exact observations.")
+            return False
+        at = self.start + (event.x - 62) / width * (self.end - self.start)
+        room = nearest_observation(self.room, at, 45)
+        outdoor = nearest_observation(self.outdoor, at, 675)
+        lines = []
+        if room is not None:
+            observed = (
+                datetime.fromtimestamp(room.timestamp)
+                .astimezone()
+                .isoformat(sep=" ", timespec="milliseconds")
+            )
+            lines.append(
+                f"Room {observed}: {self.temperature_text(room.temperature)} · target {self.temperature_text(room.target)} · active Auto target {self.temperature_text(room.active_target)} · {room.activity}"
+            )
+        else:
+            lines.append("No room observation within 45 seconds.")
+        if outdoor is not None:
+            observed = (
+                datetime.fromtimestamp(outdoor[0])
+                .astimezone()
+                .isoformat(sep=" ", timespec="milliseconds")
+            )
+            lines.append(f"Outdoors {observed}: {self.temperature_text(outdoor[1])}")
+        else:
+            lines.append("No outdoor observation within 675 seconds.")
+        self.hover_label.set_text("\n".join(lines))
+        return False
+
+    def export_csv(self, *_):
+        try:
+            snapshot = csv_data(tuple(self.room), tuple(self.outdoor))
+        except (ValueError, OverflowError):
+            self.export_status.set_text(
+                "Could not prepare CSV. Heater controls and collection continue."
+            )
+            return
+        dialog = Gtk.FileChooserNative.new(
+            "Export selected history",
+            self.window,
+            Gtk.FileChooserAction.SAVE,
+            "Save",
+            "Cancel",
+        )
+        dialog.set_current_name("duika-history.csv")
+        dialog.set_do_overwrite_confirmation(True)
+        try:
+            if dialog.run() == Gtk.ResponseType.ACCEPT:
+                filename = dialog.get_filename()
+                if filename:
+                    try:
+                        write_csv(filename, snapshot)
+                        self.export_status.set_text(
+                            "CSV saved for the range and sources selected when Export was clicked."
+                        )
+                    except OSError:
+                        self.export_status.set_text(
+                            "Could not save CSV. Heater controls and collection continue."
+                        )
+        finally:
+            dialog.destroy()
 
     def search(self, *_):
         query = self.query.get_text()
