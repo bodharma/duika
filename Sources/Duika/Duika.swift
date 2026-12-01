@@ -2,13 +2,21 @@ import AppKit
 import Foundation
 import HeaterCore
 import Observation
+import OSLog
 import SwiftUI
+
+private let connectionLog = Logger(subsystem: "local.duika.mac", category: "connection")
 
 @main
 struct DuikaEntry {
-    @MainActor static func main() async {
+    @MainActor static func main() {
         let arguments = Array(CommandLine.arguments.dropFirst())
         guard !arguments.isEmpty else { DuikaApp.main(); return }
+        Task.detached { await runCLI(arguments) }
+        dispatchMain()
+    }
+
+    private static func runCLI(_ arguments: [String]) async {
         do {
             if arguments.count == 2, arguments[0] == "--status" {
                 let status = try await HeaterClient(host: arguments[1]).read()
@@ -18,7 +26,7 @@ struct DuikaEntry {
             } else if arguments == ["--discover"] {
                 let devices = try await HeaterDiscovery.find()
                 for device in devices { print("\(device.host)  \(device.state.model)  \(device.state.name)") }
-                if devices.isEmpty { throw HeaterError.invalid("CX3120 не знайдено. Вкажіть IP-адресу вручну.") }
+                if devices.isEmpty { throw HeaterError.invalid("CX3120 не знайдено. Перевірте живлення та домашню мережу.") }
             } else {
                 throw HeaterError.invalid("Usage: Duika [--status IPv4 | --discover]")
             }
@@ -26,12 +34,24 @@ struct DuikaEntry {
             FileHandle.standardError.write(Data((error.localizedDescription + "\n").utf8))
             exit(1)
         }
+        exit(0)
     }
 }
 
 @MainActor
 struct DuikaApp: App {
-    @State private var model = HeaterModel()
+    @State private var model: HeaterModel
+
+    init() {
+        connectionLog.info("Starting app connection")
+        let model = HeaterModel()
+        _model = State(initialValue: model)
+        Task {
+            connectionLog.info("Starting automatic discovery")
+            await model.refresh()
+            connectionLog.info("Automatic connection finished: \(model.online)")
+        }
+    }
 
     var body: some Scene {
         MenuBarExtra {
@@ -45,7 +65,7 @@ struct DuikaApp: App {
 
 @MainActor @Observable
 final class HeaterModel {
-    var host = UserDefaults.standard.string(forKey: "heaterHost") ?? ""
+    var host: String
     private(set) var snapshot: HeaterSnapshot?
     private(set) var online = false
     private(set) var busy = false
@@ -53,6 +73,15 @@ final class HeaterModel {
     private(set) var updatedAt: Date?
     var editingConnection = false
     @ObservationIgnored private var client: HeaterClient?
+    @ObservationIgnored private let defaults: UserDefaults
+    @ObservationIgnored private let finder: @Sendable () async throws -> [DiscoveredHeater]
+
+    init(defaults: UserDefaults = .standard,
+         finder: @escaping @Sendable () async throws -> [DiscoveredHeater] = { try await HeaterDiscovery.find() }) {
+        self.defaults = defaults
+        self.finder = finder
+        host = defaults.string(forKey: "heaterHost") ?? ""
+    }
 
     func connect() async {
         guard !busy else { return }
@@ -62,47 +91,42 @@ final class HeaterModel {
         online = false
         client = nil
         let address = host.trimmingCharacters(in: .whitespacesAndNewlines)
-        let savedID = UserDefaults.standard.string(forKey: "heaterDeviceID")
+        let savedID = defaults.string(forKey: "heaterDeviceID")
         let candidate = HeaterClient(host: address, deviceID: savedID)
         do {
             let state = try await candidate.read()
-            client = candidate
-            host = address
-            accept(state)
-            UserDefaults.standard.set(address, forKey: "heaterHost")
-            UserDefaults.standard.set(state.deviceID, forKey: "heaterDeviceID")
-            editingConnection = false
+            saveConnection(candidate, host: address, state: state)
         } catch { self.error = error.localizedDescription }
     }
 
     func discover() async {
         guard !busy else { return }
         busy = true
+        defer { busy = false }
         online = false
+        client = nil
         error = nil
         do {
-            let devices = try await HeaterDiscovery.find()
-            if devices.count == 1, let found = devices.first { host = found.host }
-            else if devices.isEmpty { throw HeaterError.invalid("CX3120 не знайдено. Вкажіть IP-адресу з Air+ або роутера.") }
-            else { throw HeaterError.invalid("Знайдено кілька CX3120. Вкажіть IP-адресу потрібної дуйки.") }
-            busy = false
-            await connect()
-        } catch {
-            self.error = error.localizedDescription
-            busy = false
-        }
+            try await search()
+        } catch is CancellationError {} catch { self.error = error.localizedDescription }
     }
 
     func refresh() async {
         guard !busy, !editingConnection else { return }
-        guard let client else {
-            if !host.isEmpty { await connect() }
-            return
-        }
         busy = true
         defer { busy = false }
-        do { accept(try await client.read()) }
-        catch { online = false; self.error = error.localizedDescription }
+        if !host.isEmpty {
+            let candidate = client ?? HeaterClient(host: host, deviceID: defaults.string(forKey: "heaterDeviceID"))
+            do {
+                let state = try await candidate.read()
+                saveConnection(candidate, host: await candidate.host, state: state)
+                return
+            } catch is CancellationError { return }
+            catch { online = false; client = nil }
+        }
+        error = nil
+        do { try await search() }
+        catch is CancellationError {} catch { online = false; self.error = error.localizedDescription }
     }
 
     func send(_ command: HeaterCommand) async {
@@ -120,10 +144,35 @@ final class HeaterModel {
         updatedAt = Date()
         error = nil
     }
+
+    private func search() async throws {
+        let devices = try await finder()
+        try Task.checkCancellation()
+        let savedID = defaults.string(forKey: "heaterDeviceID")
+        let matches = devices.filter { savedID == nil || $0.state.deviceID == savedID }
+        guard !matches.isEmpty else {
+            throw HeaterError.invalid("Дуйку поки не знайдено. Перевірте живлення та спільну домашню мережу — пошук можна повторити.")
+        }
+        guard matches.count == 1, let found = matches.first else {
+            throw HeaterError.invalid("Знайдено кілька CX3120. Уточніть прилад через адресу вручну.")
+        }
+        let candidate = HeaterClient(host: found.host, deviceID: found.state.deviceID)
+        saveConnection(candidate, host: found.host, state: found.state)
+    }
+
+    private func saveConnection(_ candidate: HeaterClient, host: String, state: HeaterSnapshot) {
+        client = candidate
+        self.host = host
+        accept(state)
+        defaults.set(host, forKey: "heaterHost")
+        defaults.set(state.deviceID, forKey: "heaterDeviceID")
+        editingConnection = false
+    }
 }
 
 struct HeaterPanel: View {
     @Bindable var model: HeaterModel
+    @State private var manualAddress = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
@@ -141,15 +190,17 @@ struct HeaterPanel: View {
 
             if model.snapshot == nil || model.editingConnection {
                 VStack(alignment: .leading, spacing: 10) {
-                    Text("Mac і дуйка мають бути в одній мережі.").font(.callout)
-                    TextField("IP-адреса дуйки", text: $model.host)
-                        .textFieldStyle(.roundedBorder)
-                        .onSubmit { Task { await model.connect() } }
-                    HStack {
-                        Button("Знайти") { Task { await model.discover() } }
-                        Spacer()
-                        Button("Підключити") { Task { await model.connect() } }.buttonStyle(.borderedProminent)
+                    Text(model.busy ? "Шукаю дуйку в домашній мережі…" : "Дуйка знаходиться автоматично у спільній мережі з Mac.")
+                        .font(.callout)
+                    Button("Знайти дуйку") { Task { await model.discover() } }
+                        .buttonStyle(.borderedProminent)
+                    DisclosureGroup("Адреса вручну", isExpanded: $manualAddress) {
+                        TextField("IP-адреса дуйки", text: $model.host)
+                            .textFieldStyle(.roundedBorder)
+                            .onSubmit { Task { await model.connect() } }
+                        Button("Підключити") { Task { await model.connect() } }
                     }
+                    .onChange(of: manualAddress) { _, expanded in model.editingConnection = expanded }
                 }.disabled(model.busy)
             } else if let state = model.snapshot {
                 HStack(alignment: .firstTextBaseline) {
