@@ -1,10 +1,13 @@
 # Duika · 1.2.1
 
+**Last updated:** 2026-12-01
+
 Desktop tray controls for Philips CX3120 heaters on macOS, Linux and FreeBSD.
 Pair the heater with your home Wi-Fi using Philips Air+, then Duika finds it
 locally. No cloud login, router password or manual IP is needed for normal use.
-English is the default interface language on every supported platform, including
-controls, history charts, city search, status messages and errors.
+English is the primary and default interface language on every supported
+platform, including controls, history charts, accessibility text, status messages
+and errors. There is no language picker.
 
 | Platform | App | Build from source |
 | --- | --- | --- |
@@ -27,21 +30,30 @@ Changes are shown as confirmed only after reading them back from the heater.
 ## Temperature history
 
 Open **History** from the tray controls for a separate window. It starts at
-3 hours; switch to 12 hours, 24 hours, 3 days or a week. The main plot compares
-temperature near the heater with the active Auto target. A separate smaller
+**3 hours**; switch to **12 hours**, **24 hours**, **3 days** or **7 days**. The main
+plot compares temperature near the heater with the active Auto target. A separate smaller
 outdoor plot shares its time range and has its own Celsius scale. The activity
 strip distinguishes actual heating, thermostat idle, fan and power off.
 The heater's sensor measures its surroundings, not the whole apartment.
 
-Choose a city inside that window, including its region/country. Optional
-outdoor weather is an [Open-Meteo model estimate](https://open-meteo.com/en/docs),
+Choose an optional weather location inside History:
+
+| Platform | City selection |
+| --- | --- |
+| macOS | Click **Choose city** (or the current city), type in **City name**, then choose a result. Search runs automatically. |
+| Linux / FreeBSD | Type in **City name**, click **Search city**, then choose a result from the dropdown. |
+
+Check the result's region and country before selecting. Searches request English
+results, while Unicode input and existing saved/provider names are preserved.
+Outdoor weather is an [Open-Meteo model estimate](https://open-meteo.com/en/docs),
 updated every 15 minutes and labelled with the provider's observation time.
 City names are sent to Open-Meteo's geocoding API; only the selected city's
 coordinates are sent for weather. No location is selected automatically.
 Open-Meteo and [GeoNames](https://www.geonames.org/) attribution appears in the app.
 
 Fresh heater readings are stored about once a minute, plus changes to target,
-mode, power or heating state. Collection continues with both windows closed
+mode, power, heating state or sensor availability. Collection starts at launch
+without opening either window and continues with both windows closed
 while Duika is running. History begins when collection starts: sleeping,
 quitting and connection loss leave gaps. City and device histories stay
 separate. Weather or storage errors do not disable heater controls.
@@ -67,6 +79,17 @@ The locally built bundle is signed ad hoc; it is not a notarized distribution.
 No login item or background service is installed. Quitting leaves the heater's
 own settings in effect.
 
+To update, choose **Quit** in Duika, then run these commands from the existing
+checkout. Settings and history remain in the local data locations below;
+replacing the bundle does not delete them.
+
+```sh
+git pull --ff-only
+bash build.sh
+ditto dist/Duika.app ~/Applications/Duika.app
+open ~/Applications/Duika.app
+```
+
 ## Linux and FreeBSD source builds
 
 Follow the [platform installation and desktop instructions](unix/README.md).
@@ -80,10 +103,12 @@ see the platform guide for the exact tray requirements.
 
 ## Network and local data
 
-The heater must be reachable over local UDP port 5683. Discovery is limited to
-directly attached IPv4 networks and at most a /24 per interface; routed, isolated
-or IPv6-only networks need separate connectivity. Exact discovery bounds are
-documented in each platform's guide.
+The heater must be reachable over local UDP port 5683. macOS discovery scans
+active Ethernet/Wi-Fi (`en*`) IPv4 interfaces with /24–/30 subnets and skips larger
+subnets; **Manual address** can reach a known IPv4 address where routing permits.
+Unix discovery covers /24–/30 subnets, or the interface's own /24 portion on a
+larger subnet. Discovery does not cross routed/VLAN or isolated networks and
+does not support IPv6-only networks.
 
 The selected device ID and verified address are saved in macOS preferences
 for `local.duika.mac`, or a private Unix configuration file. macOS stores the
@@ -110,5 +135,6 @@ runs the Unix build/tests in a FreeBSD VM. Unix GTK smoke tests use synthetic
 data under Xvfb and never contact a heater. These checks do not establish
 physical write behaviour or integration with every desktop panel.
 
-See [verification details](docs/verification.md) and [protocol attribution](THIRD_PARTY_NOTICES.md).
+See the [application design](docs/design.md), [history design](docs/history-design.md),
+[verification details](docs/verification.md) and [protocol attribution](THIRD_PARTY_NOTICES.md).
 Source is available under the [MIT License](LICENSE).
