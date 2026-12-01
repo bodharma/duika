@@ -84,6 +84,40 @@ final class HeaterModelTests: XCTestCase {
         XCTAssertEqual(defaults.string(forKey: "heaterDeviceID"), "owned-heater")
     }
 
+    func testPollingStartsWithoutAnyWindow() async throws {
+        let defaults = preferences()
+        defer { defaults.removePersistentDomain(forName: defaultsSuite(defaults)) }
+        let device = try heater(id: "owned-heater", host: "192.0.2.21")
+        var readings = 0
+        let model = HeaterModel(defaults: defaults, finder: { [device] }, onReading: { _, _ in readings += 1 })
+        defer { model.stop() }
+
+        model.start()
+        for _ in 0..<100 where readings == 0 { try await Task.sleep(for: .milliseconds(10)) }
+
+        XCTAssertTrue(model.online)
+        XCTAssertEqual(readings, 1)
+    }
+
+    func testAddressDraftDoesNotStopVerifiedReadingsOrChangeSavedHost() async throws {
+        let defaults = preferences()
+        defer { defaults.removePersistentDomain(forName: defaultsSuite(defaults)) }
+        let device = try heater(id: "owned-heater", host: "192.0.2.21")
+        var readings = 0
+        let model = HeaterModel(defaults: defaults, finder: { [device] }, reader: { _ in device.state },
+                                onReading: { _, _ in readings += 1 })
+        await model.discover()
+        model.editingConnection = true
+        model.host = "draft-address"
+
+        await model.refresh()
+
+        XCTAssertEqual(readings, 2)
+        XCTAssertTrue(model.editingConnection)
+        XCTAssertEqual(model.host, "draft-address")
+        XCTAssertEqual(defaults.string(forKey: "heaterHost"), device.host)
+    }
+
     private func heater(id: String, host: String) throws -> DiscoveredHeater {
         DiscoveredHeater(host: host, state: try HeaterSnapshot(reported: [
             "D01S05": "CX3120/01", "DeviceId": id, "D03102": 0,

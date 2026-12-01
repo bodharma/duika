@@ -7,6 +7,10 @@ import SwiftUI
 
 private let connectionLog = Logger(subsystem: "local.duika.mac", category: "connection")
 
+private nonisolated func readHeater(_ client: HeaterClient) async throws -> HeaterSnapshot {
+    try await client.read()
+}
+
 @main
 struct DuikaEntry {
     @MainActor static func main() {
@@ -41,16 +45,16 @@ struct DuikaEntry {
 @MainActor
 struct DuikaApp: App {
     @State private var model: HeaterModel
+    @State private var history: HistoryModel
 
     init() {
         connectionLog.info("Starting app connection")
-        let model = HeaterModel()
+        let history = HistoryModel()
+        let model = HeaterModel(onReading: { [weak history] state, date in history?.record(state, at: date) })
         _model = State(initialValue: model)
-        Task {
-            connectionLog.info("Starting automatic discovery")
-            await model.refresh()
-            connectionLog.info("Automatic connection finished: \(model.online)")
-        }
+        _history = State(initialValue: history)
+        model.start()
+        history.startCollection()
     }
 
     var body: some Scene {
@@ -60,6 +64,11 @@ struct DuikaApp: App {
             Image(systemName: model.online && model.snapshot?.isOn == true ? "heater.vertical.fill" : "heater.vertical")
         }
         .menuBarExtraStyle(.window)
+        Window("Історія температури", id: "history") {
+            HistoryView(model: history)
+        }
+        .defaultSize(width: 840, height: 690)
+        .windowResizability(.contentMinSize)
     }
 }
 
@@ -75,12 +84,34 @@ final class HeaterModel {
     @ObservationIgnored private var client: HeaterClient?
     @ObservationIgnored private let defaults: UserDefaults
     @ObservationIgnored private let finder: @Sendable () async throws -> [DiscoveredHeater]
+    @ObservationIgnored private let reader: @Sendable (HeaterClient) async throws -> HeaterSnapshot
+    @ObservationIgnored private let onReading: @MainActor (HeaterSnapshot, Date) -> Void
+    @ObservationIgnored private var pollingTask: Task<Void, Never>?
 
     init(defaults: UserDefaults = .standard,
-         finder: @escaping @Sendable () async throws -> [DiscoveredHeater] = { try await HeaterDiscovery.find() }) {
+         finder: @escaping @Sendable () async throws -> [DiscoveredHeater] = { try await HeaterDiscovery.find() },
+         reader: @escaping @Sendable (HeaterClient) async throws -> HeaterSnapshot = readHeater,
+         onReading: @escaping @MainActor (HeaterSnapshot, Date) -> Void = { _, _ in }) {
         self.defaults = defaults
         self.finder = finder
+        self.reader = reader
+        self.onReading = onReading
         host = defaults.string(forKey: "heaterHost") ?? ""
+    }
+
+    func start() {
+        guard pollingTask == nil else { return }
+        pollingTask = Task { [weak self] in
+            while !Task.isCancelled {
+                await self?.refresh()
+                do { try await Task.sleep(for: .seconds(15)) } catch { return }
+            }
+        }
+    }
+
+    func stop() {
+        pollingTask?.cancel()
+        pollingTask = nil
     }
 
     func connect() async {
@@ -94,7 +125,7 @@ final class HeaterModel {
         let savedID = defaults.string(forKey: "heaterDeviceID")
         let candidate = HeaterClient(host: address, deviceID: savedID)
         do {
-            let state = try await candidate.read()
+            let state = try await reader(candidate)
             saveConnection(candidate, host: address, state: state)
         } catch { self.error = error.localizedDescription }
     }
@@ -112,13 +143,22 @@ final class HeaterModel {
     }
 
     func refresh() async {
-        guard !busy, !editingConnection else { return }
+        guard !busy else { return }
+        // Keep collecting from the verified connection while an address draft is open.
+        if editingConnection {
+            guard let client else { return }
+            busy = true
+            defer { busy = false }
+            do { accept(try await reader(client)) }
+            catch is CancellationError {} catch { online = false; self.error = error.localizedDescription }
+            return
+        }
         busy = true
         defer { busy = false }
         if !host.isEmpty {
             let candidate = client ?? HeaterClient(host: host, deviceID: defaults.string(forKey: "heaterDeviceID"))
             do {
-                let state = try await candidate.read()
+                let state = try await reader(candidate)
                 saveConnection(candidate, host: await candidate.host, state: state)
                 return
             } catch is CancellationError { return }
@@ -139,10 +179,12 @@ final class HeaterModel {
     }
 
     private func accept(_ state: HeaterSnapshot) {
+        let date = Date()
         snapshot = state
         online = true
-        updatedAt = Date()
+        updatedAt = date
         error = nil
+        onReading(state, date)
     }
 
     private func search() async throws {
@@ -173,6 +215,7 @@ final class HeaterModel {
 struct HeaterPanel: View {
     @Bindable var model: HeaterModel
     @State private var manualAddress = false
+    @Environment(\.openWindow) private var openWindow
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
@@ -183,6 +226,10 @@ struct HeaterPanel: View {
                     Text(model.snapshot?.model ?? "Philips CX3120").font(.caption).foregroundStyle(.secondary)
                 }
                 Spacer()
+                Button("Історія") {
+                    openWindow(id: "history")
+                    NSApplication.shared.activate(ignoringOtherApps: true)
+                }.buttonStyle(.borderless).font(.caption)
                 if model.busy { ProgressView().controlSize(.small) }
                 Circle().fill(model.online ? .green : .secondary).frame(width: 7, height: 7)
                     .accessibilityLabel(model.online ? "Підключено" : "Немає зв’язку")
@@ -271,13 +318,7 @@ struct HeaterPanel: View {
         }
         .padding(18)
         .frame(width: 350)
-        .task {
-            await model.refresh()
-            while !Task.isCancelled {
-                do { try await Task.sleep(for: .seconds(15)) } catch { return }
-                await model.refresh()
-            }
-        }
+        .task { await model.refresh() }
     }
 
     private func changeTemperature(_ delta: Int, state: HeaterSnapshot) {

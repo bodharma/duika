@@ -1,6 +1,6 @@
-# Duika for Linux and FreeBSD · 1.1.0
+# Duika for Linux and FreeBSD · 1.2.0
 
-Native GTK 3 tray controls for the Philips CX3120: room temperature, explicit power on/off, Auto / 900 W / 1200 W / 2000 W / fan, Auto target temperature (1–37 °C), and 45° oscillation. The tray menu opens a compact controls window. The interface uses Ukrainian labels, matching the macOS app.
+Native GTK 3 tray controls for the Philips CX3120: room temperature, explicit power on/off, Auto / 900 W / 1200 W / 2000 W / fan, Auto target temperature (1–37 °C), and 45° oscillation. The tray menu opens a compact controls window and a separate temperature History window. The interface uses Ukrainian labels, matching the macOS app.
 
 Duika finds heaters automatically on startup and retries every 15 seconds after loss of connection. It remembers the selected device's stable identity, checks that identity and the CX3120 model before every command, and confirms each command by reading the device back. Changing mode or temperature never adds a power-on command. If several heaters are found, select the intended device in the window; a missing saved device is never replaced automatically with another heater.
 
@@ -11,7 +11,7 @@ Use Ubuntu 24.04+ or Debian 13+ with their system Python (3.12 or newer). GTK bi
 ```sh
 sudo apt update
 sudo apt install git python3-venv python3-pip python3-dev build-essential iproute2 \
-  python3-gi gir1.2-gtk-3.0 gir1.2-ayatanaappindicator3-0.1 librsvg2-common
+  python3-gi python3-gi-cairo gir1.2-gtk-3.0 gir1.2-ayatanaappindicator3-0.1 librsvg2-common
 
 git clone https://github.com/bodharma/duika.git
 cd duika/unix
@@ -19,7 +19,7 @@ python3 -m venv --system-site-packages .venv
 . .venv/bin/activate
 python -m pip install --upgrade pip build
 python -m build --wheel
-python -m pip install dist/duika-1.1.0-py3-none-any.whl
+python -m pip install dist/duika-1.2.0-py3-none-any.whl
 duika
 ```
 
@@ -30,7 +30,7 @@ Run inside your logged-in desktop session, as your normal user. The dependency o
 Use FreeBSD 15.1 with an existing X11 desktop and notification-area panel (for example Xfce). Run `pkg` as root, then build/run as your desktop user. This path deliberately uses matching Python 3.12 packages:
 
 ```sh
-pkg install git python312 py312-pip py312-pygobject gtk3
+pkg install git python312 py312-pip py312-pygobject py312-sqlite3 gtk3
 ```
 
 The current [official PyGObject port](https://github.com/freebsd/freebsd-ports/blob/main/devel/py-pygobject/Makefile) is `devel/py-pygobject`, not the former `py-gobject3`. Check `pkg search -x 'py312-pygobject.*'` if a configured quarterly repository lacks this flavour. With a checked-out ports tree, build the missing matching bindings using `make -C /usr/ports/devel/py-pygobject FLAVOR=py312 install clean`; do not mix bindings for a different Python. Python's native cryptography dependency may compile from source on FreeBSD; the base system C compiler and headers are required.
@@ -44,7 +44,7 @@ python3.12 -m venv --system-site-packages .venv
 . .venv/bin/activate
 python -m pip install --upgrade pip build
 python -m build --wheel
-python -m pip install dist/duika-1.1.0-py3-none-any.whl
+python -m pip install dist/duika-1.2.0-py3-none-any.whl
 duika
 ```
 
@@ -89,12 +89,27 @@ DISPLAY=:99 dbus-run-session -- duika --self-check
 kill "$DUIKA_XVFB_PID"
 ```
 
-The smoke check constructs both the normal indicator selection and forced X11 fallback, renders actual GTK widgets, clicks every supported control, and checks that disconnected controls are disabled. Xvfb does not verify icon placement in a real desktop panel, a Wayland compositor, LAN reachability, or physical heater behaviour.
+The smoke check constructs both the normal indicator selection and forced X11 fallback, renders actual GTK/Cairo widgets, clicks every heater control, checks all five history ranges and missing data, selects synthetic cities, and verifies collection with both windows hidden. Disconnected/unknown-target controls stay disabled. Xvfb does not verify icon placement in a real desktop panel, a Wayland compositor, LAN reachability, or physical heater behaviour.
 
 ## Network and local data
 
-Duika sends local UDP CoAP requests on port 5683. Startup discovery sends sync requests twice to directly attached IPv4 broadcast-capable networks: the full subnet for /24–/30, or only the interface's own /24 portion on a larger network. IPv6-only, routed/VLAN discovery and a heater outside that /24 portion are unsupported. No root privileges, Nmap, cloud service or account is needed. Client isolation and firewalls can block discovery. The Wi-Fi indicator and physical heater safety controls remain the device's responsibility.
+Duika sends local UDP CoAP requests on port 5683. Startup discovery sends sync requests twice to directly attached IPv4 broadcast-capable networks: the full subnet for /24–/30, or only the interface's own /24 portion on a larger network. IPv6-only, routed/VLAN discovery and a heater outside that /24 portion are unsupported. Heater discovery/control needs no root privileges, Nmap, cloud service or account. Optional city search and outdoor weather use Open-Meteo HTTPS. Client isolation and firewalls can block discovery. The Wi-Fi indicator and physical heater safety controls remain the device's responsibility.
 
-Only the selected device ID and last verified IPv4 address are saved, privately with file mode 0600, in `$XDG_CONFIG_HOME/duika/device.json` (default `~/.config/duika/device.json`). Device names, raw state, credentials and telemetry are not recorded. An unreadable/corrupt saved selection stops startup rather than selecting a different heater; remove that local file to choose again. Removing it does not change heater settings.
+The selected device ID and last verified IPv4 address are saved with file mode 0600 in `$XDG_CONFIG_HOME/duika/device.json` (default `~/.config/duika/device.json`). Temperature/status history and the selected city are saved separately in private SQLite storage described below. Device names, credentials and telemetry are not recorded. An unreadable/corrupt saved selection stops startup rather than selecting a different heater; remove that local file to choose again. Removing it does not change heater settings.
 
 No real heater write test is part of the build or self-check. Successful synthetic tests establish command mapping and safety checks; hardware, the target LAN and actual Linux/FreeBSD desktop integration must be verified separately.
+
+
+## Temperature history and optional outdoor weather
+
+Open **Історія…** from the tray or **Історія** in the controls window. The separate window defaults to 3 hours; choose 3/12/24 hours, 3 days or a week. The blue room line measures near the heater; the orange stepped line appears only for an active Auto target (power on, Auto mode, known target). The smaller green outdoor plot has its own labelled Celsius scale and shares the time axis. The coloured strip shows reported heating, idle, fan, off or unknown activity; power-on alone never means heating.
+
+The running app records fresh room/status snapshots about once a minute and immediately when power, mode, target or reported heating state changes. Collection continues with both windows hidden. It records no past room data at first launch and never carries an old reading forward as a new measurement. Missing readings and disconnected periods break the line; sleep/long gaps also break room lines after 90 seconds and outdoor lines after 22.5 minutes. Lines stop at their last observation. No background service or login autostart is installed.
+
+City search is inside the History window. Enter a city and choose the result with its region and country. There is no default location, GPS lookup or account/API key. Search terms go only to `https://geocoding-api.open-meteo.com/v1/search`; the selected coordinates go only to `https://api.open-meteo.com/v1/forecast` for Celsius `temperature_2m` current data every 15 minutes. Normal TLS certificate checks apply, redirects are rejected, and responses have time/size/value validation. A city change keeps histories separate and discards late responses from an old selection. Weather/storage failures do not disable heater controls.
+
+Outdoor temperature is an [Open-Meteo model estimate](https://open-meteo.com/en/docs), not a sensor at the user's house. The window links the provider, [CC BY 4.0 attribution](https://open-meteo.com/en/terms), and [GeoNames](https://www.geonames.org/) for geocoding; it shows the last provider observation time. Stored timestamps are UTC seconds; labels use the desktop's local time zone. Weather timestamps come from the provider, rather than the fetch time.
+
+The database is `$XDG_DATA_HOME/duika/history.sqlite3` (default `~/.local/share/duika/history.sqlite3`), created with mode 0600 inside a private directory. Room rows are keyed by stable device ID and timestamp; outdoor rows by city ID and observation timestamp. Exact duplicate keys update the same observation. The selected city's name, region, country and coordinates stay in that local database. Indexed range queries are inclusive and sorted. Data is never automatically deleted; quitting stops collection, and old observations remain available on the next launch.
+
+For a synthetic chart image during the offline GTK smoke check, set `DUIKA_SELF_CHECK_IMAGE=/tmp/duika-history.png` before `duika --self-check`. This optional test artifact contains only synthetic data; it is not a screenshot of the user's heater or location. Real desktop tray placement, physical temperature accuracy and live provider/LAN availability remain separate runtime checks. Schedules, CSV export, energy estimates and a 24/7 collector are outside this version.

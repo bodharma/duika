@@ -1,4 +1,4 @@
-# Duika · 1.1.0
+# Duika · 1.2.0
 
 Desktop tray controls for Philips CX3120 heaters on macOS, Linux and FreeBSD.
 Pair the heater with your home Wi-Fi using Philips Air+, then Duika finds it
@@ -21,6 +21,28 @@ Duika remembers the selected device's identity and checks it before every
 control command. A different heater at the old address is never adopted
 in the background. Startup, reconnect and discovery do not change power or mode.
 Changes are shown as confirmed only after reading them back from the heater.
+
+## Temperature history
+
+Open **Історія** from the tray controls for a separate window. It starts at
+3 hours; switch to 12 hours, 24 hours, 3 days or a week. The main plot compares
+temperature near the heater with the active Auto target. A separate smaller
+outdoor plot shares its time range and has its own Celsius scale. The activity
+strip distinguishes actual heating, thermostat idle, fan and power off.
+The heater's sensor measures its surroundings, not the whole apartment.
+
+Choose a city inside that window, including its region/country. Optional
+outdoor weather is an [Open-Meteo model estimate](https://open-meteo.com/en/docs),
+updated every 15 minutes and labelled with the provider's observation time.
+City names are sent to Open-Meteo's geocoding API; only the selected city's
+coordinates are sent for weather. No location is selected automatically.
+Open-Meteo and [GeoNames](https://www.geonames.org/) attribution appears in the app.
+
+Fresh heater readings are stored about once a minute, plus changes to target,
+mode, power or heating state. Collection continues with both windows closed
+while Duika is running. History begins when collection starts: sleeping,
+quitting and connection loss leave gaps. City and device histories stay
+separate. Weather or storage errors do not disable heater controls.
 
 ## macOS source build
 
@@ -61,10 +83,16 @@ directly attached IPv4 networks and at most a /24 per interface; routed, isolate
 or IPv6-only networks need separate connectivity. Exact discovery bounds are
 documented in each platform's guide.
 
-Only the selected device ID and verified address are saved locally: macOS
-preferences for `local.duika.mac`, or a private Unix configuration file. No
-cloud credentials, device inventory or telemetry are stored in this repository
-or sent to an external service. The device's fixed-secret CoAP protocol is
+The selected device ID and verified address are saved in macOS preferences
+for `local.duika.mac`, or a private Unix configuration file. macOS stores the
+selected city in those preferences and temperature history in
+`~/Library/Application Support/Duika/temperatures.sqlite`. Unix stores history
+and the selected city under `$XDG_DATA_HOME/duika/history.sqlite3`, falling back
+to `~/.local/share/duika/history.sqlite3`. Databases have owner-only permissions;
+history is never automatically deleted. These files are outside the source
+checkout and are not uploaded. Weather requests contain no heater identity,
+LAN address or indoor measurements. No account or API key is required.
+The device's fixed-secret CoAP protocol is
 reverse engineered and is intended for use on a trusted LAN.
 
 ## Checks
