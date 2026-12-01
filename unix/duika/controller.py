@@ -24,17 +24,17 @@ def load_device(path):
     except FileNotFoundError:
         return None, None
     except (OSError, ValueError) as error:
-        raise HeaterError("Не вдалося прочитати збережений вибір приладу.") from error
+        raise HeaterError("Could not read the saved heater selection.") from error
     if (
         not isinstance(data, dict)
         or not isinstance(data.get("device_id"), str)
         or not data["device_id"].strip()
     ):
-        raise HeaterError("Пошкоджено збережений вибір приладу.")
+        raise HeaterError("The saved heater selection is invalid.")
     try:
         host = str(ipaddress.IPv4Address(data.get("host")))
     except (ValueError, TypeError) as error:
-        raise HeaterError("Пошкоджено збережену адресу приладу.") from error
+        raise HeaterError("The saved heater address is invalid.") from error
     return data["device_id"], host
 
 
@@ -85,12 +85,12 @@ class Controller:
             return self.state
         if self.device_id is not None:
             raise HeaterError(
-                "Збережений прилад недоступний. Пошук повториться автоматично."
+                "The saved heater is unavailable. Discovery will retry automatically."
             )
         if self.devices:
-            raise HeaterError("Знайдено кілька приладів. Виберіть свою дуйку.")
+            raise HeaterError("Several heaters found. Select your heater.")
         raise HeaterError(
-            "Дуйку не знайдено. Перевірте живлення та спільну Wi-Fi мережу."
+            "No heater found. Check its power and that it is on the same Wi-Fi network."
         )
 
     async def select(self, device_id):
@@ -100,7 +100,7 @@ class Controller:
             if state.device_id == device_id
         ]
         if len(matches) != 1:
-            raise HeaterError("Вибір приладу більше не дійсний. Повторіть пошук.")
+            raise HeaterError("This heater selection is no longer valid. Search again.")
         host, _ = matches[0]
         self.state = None
         state = await self.client(host, device_id).read()
@@ -109,7 +109,7 @@ class Controller:
 
     async def command(self, key, value):
         if self.state is None or self.host is None or self.device_id is None:
-            raise HeaterError("Прилад не підключено. Дочекайтеся пошуку.")
+            raise HeaterError("Heater disconnected. Wait for discovery.")
         self.state = None
         self.state = await self.client(self.host, self.device_id).command(key, value)
         return self.state

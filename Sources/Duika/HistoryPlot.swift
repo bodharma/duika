@@ -12,11 +12,11 @@ enum HeatingActivity: CaseIterable {
     case heating, idle, fan, off, unknown
     var title: String {
         switch self {
-        case .heating: "Нагріває"
-        case .idle: "Температуру досягнуто"
-        case .fan: "Вентиляція"
-        case .off: "Вимкнено"
-        case .unknown: "Невідомо"
+        case .heating: "Heating"
+        case .idle: "At target"
+        case .fan: "Fan"
+        case .off: "Off"
+        case .unknown: "Unknown"
         }
     }
 }

@@ -3,6 +3,11 @@
 A native macOS menu bar app for a Philips CX3120 already paired to home Wi-Fi.
 The user wants the same quick access as a menu bar recording app.
 
+English is the primary and default interface language across macOS, Linux and
+FreeBSD. Apply it to controls, chart labels, accessibility text, errors, app
+metadata and city-search results. Preserve user-entered names, saved locations
+and Unicode input; changing interface copy must never reset user data.
+
 Use SwiftUI MenuBarExtra with a compact window: room temperature, power,
 target temperature (1–37 °C, Auto mode), Auto / Low / Medium / High / Fan,
 and 45° oscillation. Show connection failures and last refresh explicitly.

@@ -64,7 +64,7 @@ struct CoAPMessage {
                     messageID: UInt16(bytes[2]) << 8 | UInt16(bytes[3]), type: (bytes[0] >> 4) & 3)
     }
 
-    private static func malformed() -> HeaterError { .invalid("Некоректна відповідь CoAP.") }
+    private static func malformed() -> HeaterError { .invalid("Invalid CoAP response.") }
 }
 
 final class UDPSocket {
@@ -91,7 +91,7 @@ final class UDPSocket {
         address.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
         address.sin_family = sa_family_t(AF_INET)
         address.sin_port = port.bigEndian
-        guard inet_pton(AF_INET, host, &address.sin_addr) == 1 else { throw HeaterError.invalid("Вкажіть IPv4-адресу приладу.") }
+        guard inet_pton(AF_INET, host, &address.sin_addr) == 1 else { throw HeaterError.invalid("Enter the heater's IPv4 address.") }
         let sent = withUnsafePointer(to: &address) { pointer in
             pointer.withMemoryRebound(to: sockaddr.self, capacity: 1) { destination in
                 data.withUnsafeBytes { sendto(descriptor, $0.baseAddress, data.count, 0, destination, socklen_t(MemoryLayout<sockaddr_in>.size)) }
@@ -116,7 +116,7 @@ final class UDPSocket {
         guard count >= 0 else { throw HeaterError.network(String(cString: strerror(errno))) }
         var ip = [CChar](repeating: 0, count: Int(INET_ADDRSTRLEN))
         guard inet_ntop(AF_INET, &source.sin_addr, &ip, socklen_t(ip.count)) != nil else {
-            throw HeaterError.network("Не вдалося прочитати адресу відповіді.")
+            throw HeaterError.network("Could not read the response address.")
         }
         let host = String(decoding: ip.prefix { $0 != 0 }.map { UInt8(bitPattern: $0) }, as: UTF8.self)
         return (Data(bytes.prefix(count)), host, UInt16(bigEndian: source.sin_port))
@@ -129,7 +129,7 @@ final class CoAPSession {
     let socket: UDPSocket
 
     init(host: String, port: UInt16 = 5683) throws {
-        guard UDPSocket.validHost(host) else { throw HeaterError.invalid("Вкажіть IPv4-адресу приладу.") }
+        guard UDPSocket.validHost(host) else { throw HeaterError.invalid("Enter the heater's IPv4 address.") }
         self.host = host
         self.port = port
         socket = try UDPSocket()

@@ -1,5 +1,17 @@
 # Verification — 2026-12-01
 
+## Version 1.2.1: English interface
+
+Application-provided controls, menus, chart labels, accessibility text,
+statuses, errors and bundle metadata now use English on every platform.
+City search requests English results; persisted locations and history are
+unchanged. English is recorded as the primary interface requirement.
+
+50 Swift tests and 54 Python tests pass. Native chart content was rendered
+and inspected with English labels. The GTK smoke check also verifies English
+window titles, control labels and all five range labels. The platform build
+workflow runs these checks on macOS, Linux and FreeBSD.
+
 ## Version 1.2.0: temperature history
 
 - 50 Swift tests cover private SQLite persistence and UPSERT, device/city

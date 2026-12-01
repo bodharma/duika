@@ -29,7 +29,7 @@ final class TransportTests: XCTestCase, @unchecked Sendable {
             _ = try await client.set(.power(true))
             XCTFail("Changed identity must not be controlled")
         } catch {
-            XCTAssertTrue(error.localizedDescription.contains("інший прилад"))
+            XCTAssertTrue(error.localizedDescription.contains("different heater"))
         }
         XCTAssertTrue(server.controls.isEmpty)
     }

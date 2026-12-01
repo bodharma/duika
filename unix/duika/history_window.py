@@ -31,7 +31,7 @@ class HistoryWindow:
         self.start = self.end = 0
         self.results = []
         self.search_generation = 0
-        self.window = Gtk.Window(title="Дуйка · Історія температури")
+        self.window = Gtk.Window(title="Duika · Temperature history")
         self.window.set_default_size(820, 650)
         self.window.set_border_width(16)
         self.window.connect("delete-event", lambda *_: self.window.hide() or True)
@@ -43,37 +43,39 @@ class HistoryWindow:
             self.ranges.append(str(hours), label)
         self.ranges.set_active_id("3")
         self.ranges.connect("changed", self.change_range)
-        top.pack_start(Gtk.Label(label="Період"), False, False, 0)
+        top.pack_start(Gtk.Label(label="Range"), False, False, 0)
         top.pack_start(self.ranges, False, False, 0)
-        top.pack_start(Gtk.Label(label="Біля дуйки · активна ціль Авто"), True, True, 0)
+        top.pack_start(
+            Gtk.Label(label="Room near heater · active Auto target"), True, True, 0
+        )
         box.pack_start(top, False, False, 0)
         self.canvas = Gtk.DrawingArea()
         self.canvas.set_size_request(580, 360)
         self.canvas.connect("draw", self.draw)
         self.canvas.set_tooltip_text(
-            "Синя: біля дуйки; помаранчева сходинками: активна ціль Авто; зелена: надворі. Прогалини означають відсутні дані."
+            "Blue: room near heater; orange steps: active Auto target; green: outdoors. Gaps indicate missing data."
         )
         box.pack_start(self.canvas, True, True, 0)
-        legend = Gtk.Label(
-            label="Стан: нагрівання · очікування · вентилятор · вимкнено · невідомо"
-        )
+        legend = Gtk.Label(label="State: heating · idle · fan · off · unknown")
         legend.set_markup(
-            'Стан: <span foreground="#ef9f76">● нагрівання</span> · <span foreground="#82c8be">● очікування</span> · <span foreground="#8caaee">● вентилятор</span> · <span foreground="#73788c">● вимкнено</span> · <span foreground="#bba6de">● невідомо</span>'
+            'State: <span foreground="#ef9f76">● heating</span> · <span foreground="#82c8be">● idle</span> · <span foreground="#8caaee">● fan</span> · <span foreground="#73788c">● off</span> · <span foreground="#bba6de">● unknown</span>'
         )
         legend.set_line_wrap(True)
         box.pack_start(legend, False, False, 0)
         city_row = Gtk.Box(spacing=8)
         self.query = Gtk.Entry()
-        self.query.set_placeholder_text("Назва міста")
+        self.query.set_placeholder_text("City name")
         self.query.set_max_length(100)
         self.query.connect("activate", self.search)
         city_row.pack_start(self.query, True, True, 0)
-        search = Gtk.Button(label="Знайти місто")
+        search = Gtk.Button(label="Search city")
         search.connect("clicked", self.search)
         city_row.pack_start(search, False, False, 0)
         box.pack_start(city_row, False, False, 0)
         self.cities = Gtk.ComboBoxText()
-        self.cities.set_tooltip_text("Порівняйте місто, регіон і країну перед вибором")
+        self.cities.set_tooltip_text(
+            "Check the city, region and country before selecting"
+        )
         self.cities.connect("changed", self.choose_city)
         box.pack_start(self.cities, False, False, 0)
         self.status = Gtk.Label()
@@ -83,7 +85,7 @@ class HistoryWindow:
         links = Gtk.Box(spacing=12)
         links.pack_start(
             Gtk.LinkButton.new_with_label(
-                "https://open-meteo.com/", "Погода: Open-Meteo · CC BY 4.0"
+                "https://open-meteo.com/", "Weather: Open-Meteo · CC BY 4.0"
             ),
             False,
             False,
@@ -91,7 +93,7 @@ class HistoryWindow:
         )
         links.pack_start(
             Gtk.LinkButton.new_with_label(
-                "https://www.geonames.org/", "Пошук міст: GeoNames"
+                "https://www.geonames.org/", "City search: GeoNames"
             ),
             False,
             False,
@@ -99,7 +101,7 @@ class HistoryWindow:
         )
         box.pack_start(links, False, False, 0)
         info = Gtk.Label(
-            label="Модельна температура надворі, не домашній датчик. Час — локальний; записи зберігаються в UTC."
+            label="Outdoor model estimate, not a home sensor. Times are local; records use UTC."
         )
         info.set_line_wrap(True)
         info.set_xalign(0)
@@ -133,12 +135,12 @@ class HistoryWindow:
                     )
                     latest = self.history.store.latest_weather(city.id)
         except (OSError, sqlite3.Error, ValueError):
-            self.history.error = "Не вдалося прочитати історію. Керування працює далі."
-        location = city.label if city else "Виберіть місто для погоди"
+            self.history.error = "Could not read history. Heater controls still work."
+        location = city.label if city else "Select a city for weather"
         observed = (
             datetime.fromtimestamp(latest[0]).astimezone().strftime("%d.%m %H:%M %Z")
             if latest
-            else "ще немає спостережень"
+            else "no observations yet"
         )
         self.status.set_text(
             " · ".join(
@@ -158,7 +160,7 @@ class HistoryWindow:
         query = self.query.get_text()
         self.search_generation += 1
         generation = self.search_generation
-        self.status.set_text("Пошук міст…")
+        self.status.set_text("Searching cities…")
 
         async def lookup():
             return await asyncio.to_thread(self.history.provider.search, query)
@@ -173,9 +175,9 @@ class HistoryWindow:
             self.status.set_text(
                 error
                 or (
-                    "Виберіть місто, регіон та країну."
+                    "Select the city, region and country."
                     if self.results
-                    else "Місто не знайдено."
+                    else "No city found."
                 )
             )
             return False
@@ -241,7 +243,7 @@ class HistoryWindow:
                     context.arc(px(at), py(value), 1.6, 0, 6.2832)
                     context.fill()
         if not values:
-            self.text(context, x + 12, y + height / 2, "Немає даних за цей період")
+            self.text(context, x + 12, y + height / 2, "No data for this period")
 
     def draw(self, widget, context):
         width, height = widget.get_allocated_width(), widget.get_allocated_height()
@@ -257,7 +259,7 @@ class HistoryWindow:
             30,
             plot_width,
             room_height,
-            "Біля дуйки · синя / ціль Авто · помаранчева",
+            "Room · blue / Auto target · orange",
             [
                 ([(row.timestamp, row.temperature) for row in self.room], ROOM, False),
                 (
@@ -295,7 +297,7 @@ class HistoryWindow:
             outdoor_y,
             plot_width,
             outdoor_height,
-            "Надворі · зелена · власна шкала °C",
+            "Outdoors · green · separate °C scale",
             [(self.outdoor, OUTDOOR, False)],
             WEATHER_GAP,
         )

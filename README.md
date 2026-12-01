@@ -1,8 +1,10 @@
-# Duika · 1.2.0
+# Duika · 1.2.1
 
 Desktop tray controls for Philips CX3120 heaters on macOS, Linux and FreeBSD.
 Pair the heater with your home Wi-Fi using Philips Air+, then Duika finds it
 locally. No cloud login, router password or manual IP is needed for normal use.
+English is the default interface language on every supported platform, including
+controls, history charts, city search, status messages and errors.
 
 | Platform | App | Build from source |
 | --- | --- | --- |
@@ -24,7 +26,7 @@ Changes are shown as confirmed only after reading them back from the heater.
 
 ## Temperature history
 
-Open **Історія** from the tray controls for a separate window. It starts at
+Open **History** from the tray controls for a separate window. It starts at
 3 hours; switch to 12 hours, 24 hours, 3 days or a week. The main plot compares
 temperature near the heater with the active Auto target. A separate smaller
 outdoor plot shares its time range and has its own Celsius scale. The activity
@@ -56,8 +58,8 @@ open ~/Applications/Duika.app
 ```
 
 Click the heater icon in the Mac menu bar. Allow Local Network access if macOS
-asks. The app searches automatically at startup; **Знайти дуйку** repeats the
-search. **Адреса вручну** is an advanced fallback. With several new heaters,
+asks. The app searches automatically at startup; **Find heater** repeats the
+search. **Manual address** is an advanced fallback. With several new heaters,
 select the intended device explicitly; a saved identity is never replaced by
 another device just because its address changes.
 

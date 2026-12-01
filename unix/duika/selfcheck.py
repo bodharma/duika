@@ -122,6 +122,14 @@ def check_history(app, at, provider, image_path=None):
     app.history_button.clicked()
     window = app.history_window
     assert window.window.get_visible() and window.hours == 3
+    assert window.window.get_title() == "Duika · Temperature history"
+    assert [label for _hours, label in RANGES] == [
+        "3 hours",
+        "12 hours",
+        "24 hours",
+        "3 days",
+        "7 days",
+    ]
     assert app.history.city is None and not window.outdoor
     for hours, _label in RANGES:
         window.ranges.set_active_id(str(hours))
@@ -195,6 +203,9 @@ def run():
         app = App(controller, history=history, status_icon=status_icon, start=False)
         try:
             assert app.window.get_visible()
+            assert app.window.get_title() == "Duika"
+            assert app.history_button.get_label() == "History"
+            assert app.apply_target.get_label() == "Set"
             assert len(app.menu.get_children()) == 5
             assert app.power.get_sensitive() and app.apply_target.get_sensitive()
             assert not controller.commands, "Rendering must never control a heater"

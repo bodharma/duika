@@ -6,11 +6,11 @@ public enum HeaterMode: Int, CaseIterable, Identifiable, Sendable {
     public var id: Int { rawValue }
     public var title: String {
         switch self {
-        case .auto: "Авто"
-        case .low: "Низький · 900 Вт"
-        case .medium: "Середній · 1200 Вт"
-        case .high: "Високий · 2000 Вт"
-        case .fan: "Вентиляція"
+        case .auto: "Auto"
+        case .low: "Low · 900 W"
+        case .medium: "Medium · 1200 W"
+        case .high: "High · 2000 W"
+        case .fan: "Fan"
         }
     }
     public static var allCases: [Self] { [.auto, .low, .medium, .high, .fan] }
@@ -32,7 +32,7 @@ public struct HeaterSnapshot: Sendable, Codable {
         guard let model = reported["D01S05"] as? String,
               model.split(separator: "/").first == "CX3120",
               let id = reported["DeviceId"] as? String, !id.isEmpty else {
-            throw HeaterError.invalid("Відповів інший пристрій або не вдалося підтвердити CX3120.")
+            throw HeaterError.invalid("A different device responded, or the CX3120 model could not be verified.")
         }
         func integer(_ key: String) -> Int? {
             if let number = reported[key] as? NSNumber { return Int(exactly: number.doubleValue) }
@@ -40,7 +40,7 @@ public struct HeaterSnapshot: Sendable, Codable {
             return nil
         }
         guard let power = integer("D03102"), [0, 1].contains(power) else {
-            throw HeaterError.invalid("Прилад не повідомив стан живлення.")
+            throw HeaterError.invalid("The heater did not report its power state.")
         }
         self.model = model
         deviceID = id
@@ -55,12 +55,12 @@ public struct HeaterSnapshot: Sendable, Codable {
     }
 
     public var activity: String {
-        if !isOn { return "Вимкнено" }
+        if !isOn { return "Off" }
         switch heating {
-        case 65, 66, 67: return "Нагріває"
-        case -16: return "Температуру досягнуто"
-        case 0: return "Вентиляція"
-        default: return "Увімкнено"
+        case 65, 66, 67: return "Heating"
+        case -16: return "At target"
+        case 0: return "Fan"
+        default: return "On"
         }
     }
 }
@@ -75,7 +75,7 @@ public enum HeaterCommand: Sendable {
         case .power(let enabled): return ["D03102": enabled ? 1 : 0]
         case .mode(let mode): return ["D0310C": mode.rawValue]
         case .temperature(let value):
-            guard (1...37).contains(value) else { throw HeaterError.invalid("Температура має бути від 1 до 37 °C.") }
+            guard (1...37).contains(value) else { throw HeaterError.invalid("Temperature must be between 1 and 37 °C.") }
             return ["D0310E": value]
         case .oscillation(let enabled): return ["D0320F": enabled ? 45 : 0]
         }
@@ -114,7 +114,7 @@ public actor HeaterClient {
         var cipher = try synchronize(session)
         let before = try read(session)
         if case .temperature = command, before.mode != .auto {
-            throw HeaterError.invalid("Задана температура працює в режимі Авто.")
+            throw HeaterError.invalid("Target temperature is available in Auto mode.")
         }
         var desired: [String: Any] = ["CommandType": "app", "DeviceId": "", "EnduserId": ""]
         values.forEach { desired[$0.key] = $0.value }
@@ -135,21 +135,21 @@ public actor HeaterClient {
         let nonce = String(format: "%08X", UInt32.random(in: .min ... .max))
         let response = try session.exchange(code: 2, path: "sync", payload: Data(nonce.utf8))
         guard let key = String(data: response, encoding: .ascii), key.count == 8,
-              let counter = UInt32(key, radix: 16) else { throw HeaterError.invalid("Неправильна відповідь синхронізації.") }
+              let counter = UInt32(key, radix: 16) else { throw HeaterError.invalid("Invalid synchronization response.") }
         return PhilipsCipher(counter: counter)
     }
 
     private func read(_ session: CoAPSession) throws -> HeaterSnapshot {
         let response = try session.exchange(code: 1, path: "status", observe: true)
-        guard let envelope = String(data: response, encoding: .ascii) else { throw HeaterError.invalid("Некоректне кодування відповіді.") }
+        guard let envelope = String(data: response, encoding: .ascii) else { throw HeaterError.invalid("Invalid response encoding.") }
         let json = try PhilipsCipher.decrypt(envelope)
         guard let root = try JSONSerialization.jsonObject(with: json) as? [String: Any],
               let state = root["state"] as? [String: Any], let reported = state["reported"] as? [String: Any] else {
-            throw HeaterError.invalid("У відповіді немає стану приладу.")
+            throw HeaterError.invalid("The response does not contain the heater state.")
         }
         let snapshot = try HeaterSnapshot(reported: reported)
         if let deviceID, deviceID != snapshot.deviceID {
-            throw HeaterError.invalid("За цією IP-адресою інший прилад. Перевірте адресу своєї дуйки.")
+            throw HeaterError.invalid("A different heater is using this IP address. Check your heater's address.")
         }
         deviceID = snapshot.deviceID
         return snapshot
